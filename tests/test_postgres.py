@@ -1,0 +1,214 @@
+"""Opt-in PostgreSQL tests. TEST_DATABASE_URL must point at an empty disposable database."""
+import os
+import queue
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+DSN = os.environ.get("TEST_DATABASE_URL")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(DSN, "Set TEST_DATABASE_URL explicitly to an empty disposable PostgreSQL database")
+class PostgresTests(unittest.TestCase):
+    @classmethod
+    def connect(cls):
+        try:
+            return cls.pg.connect(DSN, connect_timeout=5)
+        except cls.pg.Error:
+            raise RuntimeError("Could not connect to the explicitly configured test database.") from None
+
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict
+
+        cls.pg = psycopg
+        try:
+            target = conninfo_to_dict(DSN)
+        except psycopg.Error:
+            raise ValueError("Invalid TEST_DATABASE_URL") from None
+        project_ref = "mbsqwyyhtteqnhbqozit"
+        if not (target.get("host") or target.get("hostaddr")) or not target.get("dbname"):
+            raise ValueError("TEST_DATABASE_URL must name an explicit host and database")
+        if project_ref in DSN:
+            raise ValueError("TEST_DATABASE_URL must not point at the application database")
+        with cls.connect() as conn:
+            occupied = conn.execute("""
+              select exists (
+                select 1 from pg_namespace
+                where nspname not in ('public', 'information_schema') and nspname not like 'pg_%'
+              ) or exists (
+                select 1 from pg_class where relnamespace = 'public'::regnamespace
+                union all select 1 from pg_proc where pronamespace = 'public'::regnamespace
+                union all select 1 from pg_type where typnamespace = 'public'::regnamespace
+              )
+            """).fetchone()[0]
+            if occupied:
+                raise RuntimeError("TEST_DATABASE_URL is not empty. No test migrations were applied.")
+            conn.execute("""
+                do $$
+                begin
+                  if not exists (select from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+                  if not exists (select from pg_roles where rolname = 'authenticated') then
+                    create role authenticated nologin;
+                  end if;
+                  if not exists (select from pg_roles where rolname = 'service_role') then
+                    create role service_role nologin bypassrls;
+                  end if;
+                end;
+                $$;
+                grant usage on schema public to service_role;
+            """)
+            for migration in sorted((ROOT / "supabase" / "migrations").glob("*.sql")):
+                conn.execute(migration.read_text(encoding="utf-8-sig"))
+
+    @contextmanager
+    def transaction(self):
+        with self.connect() as conn:
+            try:
+                yield conn
+            finally:
+                conn.rollback()
+
+    def draft(self, conn, run, supplier, key, *lines):
+        from psycopg.types.json import Jsonb
+
+        payload = Jsonb([{"sku": sku, "units": units} for sku, units in lines])
+        return conn.execute("select public.inventory_create_draft(%s,%s,%s,%s)",
+                            (run, supplier, key, payload)).fetchone()[0]
+
+    @staticmethod
+    def reset(conn, scenario):
+        return conn.execute("select inventory.reset_demo(%s)", (scenario,)).fetchone()[0]
+
+    def test_stage1_rollback_suite(self):
+        with self.connect() as conn:
+            conn.autocommit = True
+            check = (ROOT / "supabase" / "checks" / "orders.sql").read_text(encoding="utf-8-sig")
+            result = conn.execute(check)
+            while result.nextset():
+                pass
+            self.assertIn("passed", result.fetchone()[0])
+            self.assertEqual(conn.execute("select count(*) from inventory.purchase_orders").fetchone()[0], 0)
+
+    def test_idempotency_and_rollback(self):
+        with self.connect() as before:
+            baseline = before.execute("select run_id from inventory.demo_state").fetchone()[0]
+        with self.transaction() as conn:
+            run = self.reset(conn, "consolidation")
+            conn.execute("set local role service_role")
+            key = uuid4()
+            first = self.draft(conn, run, "desk", key, ("PENS", 100), ("NOTEBOOKS", 100))
+            again = self.draft(conn, run, "desk", key, ("NOTEBOOKS", 100), ("PENS", 100))
+            self.assertEqual(first, again)
+            with self.assertRaisesRegex(self.pg.errors.InvalidParameterValue, "different payload"):
+                with conn.transaction():
+                    self.draft(conn, run, "desk", key, ("PENS", 110))
+        with self.connect() as after:
+            self.assertEqual(after.execute("select run_id from inventory.demo_state").fetchone()[0], baseline)
+            self.assertEqual(after.execute("select count(*) from inventory.purchase_orders").fetchone()[0], 0)
+
+    def test_receipts_rpc_filters_drafts_received_and_stale_runs(self):
+        with self.transaction() as conn:
+            run = self.reset(conn, "disruption")
+            conn.execute("set local role service_role")
+            po = self.draft(conn, run, "west", uuid4(), ("PAPER", 100))
+            query = "select due_on::text, units from public.inventory_scheduled_receipts(%s,%s)"
+            self.assertEqual(conn.execute(query, (run, "PAPER")).fetchall(), [])
+            conn.execute("select public.inventory_send_order(%s,%s::uuid)", (run, po["order_id"]))
+            self.assertEqual(conn.execute(query, (run, "PAPER")).fetchall(), [("2026-03-04", 100)])
+            self.assertEqual(conn.execute(query, (uuid4(), "PAPER")).fetchall(), [])
+            conn.execute("reset role")
+            conn.execute("select inventory.advance_clock(%s,3)", (run,))
+            conn.execute("set local role service_role")
+            conn.execute("select public.inventory_receive_due(%s)", (run,))
+            self.assertEqual(conn.execute(query, (run, "PAPER")).fetchall(), [])
+
+    def test_concurrent_budget_drafts_serialize_then_recheck(self):
+        with self.connect() as admin:
+            run = self.reset(admin, "budget")
+        second_pid = queue.Queue()
+
+        def place_chairs():
+            with self.transaction() as other:
+                other.execute("set local role service_role")
+                other.execute("set local statement_timeout = '12s'")
+                second_pid.put(other.info.backend_pid)
+                return self.draft(other, run, "tech", uuid4(), ("CHAIRS", 50))
+
+        try:
+            with ThreadPoolExecutor(max_workers=1) as threads, self.transaction() as first:
+                first.execute("set local role service_role")
+                toner = self.draft(first, run, "tech", uuid4(), ("TONER", 100))
+                self.assertEqual(Decimal(str(toner["total"])), Decimal("11430.00"))
+                pending = threads.submit(place_chairs)
+                pid = second_pid.get(timeout=5)
+                stop = time.monotonic() + 5
+                while time.monotonic() < stop:
+                    blockers = first.execute("select pg_blocking_pids(%s)", (pid,)).fetchone()[0]
+                    if first.info.backend_pid in blockers:
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("The simultaneous chair draft never waited for the toner transaction")
+                first.commit()
+                with self.assertRaisesRegex(self.pg.errors.InvalidParameterValue, "Shared budget exceeded"):
+                    pending.result(timeout=12)
+            with self.connect() as conn:
+                self.assertEqual(conn.execute(
+                    "select count(*), sum(total) from inventory.purchase_orders where run_id=%s", (run,)
+                ).fetchone(), (1, Decimal("11430.00")))
+        finally:
+            with self.connect() as conn:
+                self.reset(conn, "disruption")
+
+    def test_existing_orders_rpc_for_reconciliation(self):
+        with self.transaction() as conn:
+            run = self.reset(conn, "disruption")
+            conn.execute("set local role service_role")
+            key = uuid4()
+            draft = self.draft(conn, run, "west", key, ("PAPER", 100))
+            query = "select * from public.inventory_existing_orders(%s)"
+            order = conn.execute(query, (run,)).fetchone()
+            self.assertEqual(str(order[0]), draft["order_id"])
+            self.assertEqual(order[2], key)
+            self.assertEqual(order[3:7], ("draft", Decimal("560.00"), None, [{"sku": "PAPER", "units": 100}]))
+            conn.execute("select public.inventory_send_order(%s,%s::uuid)", (run, draft["order_id"]))
+            self.assertEqual(conn.execute(query, (run,)).fetchone()[3], "sent")
+            self.assertEqual(conn.execute(query, (uuid4(),)).fetchall(), [])
+
+    def test_inline_graph_restores_postgres_history_after_process_restart(self):
+        from test_notebook import run_inline_notebook
+
+        run_inline_notebook("postgres-seed", "postgres-resume")
+
+    def test_five_scripted_scenarios_and_injection_caps(self):
+        import json
+        from scenario_walkthrough import run_all_scenarios
+
+        results = run_all_scenarios(DSN)
+        self.assertEqual(list(results), ["disruption", "anomaly", "consolidation", "budget", "injection", "cap_probes"])
+        evidence_path = os.environ.get("TEST_SCENARIO_EVIDENCE")
+        if evidence_path:
+            Path(evidence_path).write_text(json.dumps(results, ensure_ascii=True), encoding="utf-8")
+
+    def test_notebook_session_lock_releases_when_closed(self):
+        from unittest.mock import patch
+        from inventory_agent.persistence import _connect_checkpoints, close_notebook_session, open_supabase_checkpoints
+
+        target = "postgresql://postgres.mbsqwyyhtteqnhbqozit@example.pooler.supabase.com:5432/postgres"
+        with patch("inventory_agent.persistence._connect_checkpoints", side_effect=lambda *_a, **_kw: _connect_checkpoints(DSN)):
+            first, _ = open_supabase_checkpoints(target)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "Another inventory notebook session"):
+                    open_supabase_checkpoints(target)
+            finally:
+                close_notebook_session(first)
+            reopened, _ = open_supabase_checkpoints(target)
+            close_notebook_session(reopened)

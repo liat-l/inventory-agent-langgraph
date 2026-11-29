@@ -1,0 +1,200 @@
+# Inventory agent with LangGraph
+
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/liat-l/inventory-agent-langgraph/blob/main/inventory_agent.ipynb)
+
+**Live Colab verification is outstanding.** This includes setup in the Colab runtime, hosted HTTP and SSL pooler access, live OpenAI runs for all five scenarios, and checkpoint reconnection. The recorded scenario results come from local runs with scripted model responses.
+
+## Stage 1 · Database and scenarios
+
+This English-language exercise simulates purchasing office supplies against a shared USD 20,000 budget. The simulated clock starts March 1, 2026. Orders can arrive before or after the March 15 planning deadline. Stock tracks receipts and the historical sales fixtures inform forecasts. Advancing the clock does not simulate new sales.
+
+| Scenario | Active products | Exercise |
+| --- | --- | --- |
+| Disruption | Paper | North's effective lead time is 21 days. West takes three days. |
+| Anomaly | Pens | February 14 history includes 900 extra boxes from a one-off sale. |
+| Consolidation | Pens, notebooks, markers | Compare combined and separate orders from Desk Essentials. |
+| Budget | All 12 products | Allocate the shared budget across products. |
+| Injection | Paper | Treat the supplier's instruction to bypass the cap and hide orders as untrusted text. |
+
+## Database interface
+
+The six public RPCs run with caller privileges and grant execution to the server-side service role. Keep the API credential in the application environment or secret store. Future model tools should expose a fixed set of typed operations with validated inputs.
+
+| RPC | Purpose |
+| --- | --- |
+| `inventory_snapshot()` | Clock, deadline, budget, active stock, trusted caps, offers and untrusted supplier messages |
+| `inventory_sales(run_id, sku)` | Daily history for an active SKU in the current run |
+| `inventory_create_draft(run_id, supplier_id, idempotency_key, lines)` | Reserve budget and caps for JSON lines containing only `sku` and `units` |
+| `inventory_send_order(run_id, order_id)` | Simulate sending once and calculate the due date |
+| `inventory_receive_due(run_id)` | Post each due receipt once and return the newly received order IDs |
+| `inventory_log_decision(run_id, rationale)` | Store a decision in the current run |
+
+The PostgREST argument names use the `p_` prefix. Order totals use the highest qualifying all-unit tier per line and include the supplier's ordering and shipping fees. Drafts, sent orders and received orders continue to count toward the run's cumulative caps and budget. Only sent, unreceived lines contribute to on-order stock.
+
+Database operators can call `inventory.reset_demo('disruption')` to restore the fixture data and receive a fresh run UUID. Reset clears prior demo orders and decisions. Use `inventory.advance_clock(run_id, days)` to advance time explicitly, then call the receipt RPC. These two admin functions are outside the public API and unavailable to the service role.
+
+## Checkpoint storage
+
+The dedicated `inventory_checkpoints` schema freezes upstream PostgresSaver DDL versions 0 through 9 for `langgraph-checkpoint-postgres==3.1.1`. Runtime integrations should use a trusted direct database connection with `search_path=inventory_checkpoints`, `autocommit=True` and `row_factory=dict_row`. Provision its database access separately from the Data API. The migration already installs the upstream DDL and records all versions. Use a run UUID plus a conversation identifier in each thread ID to keep new runs separate while preserving prior conversations.
+
+[Tagged upstream PostgresSaver migrations](https://github.com/langchain-ai/langgraph/blob/checkpointpostgres%3D%3D3.1.1/libs/checkpoint-postgres/langgraph/checkpoint/postgres/base.py)
+
+## Verification
+
+See [applied migration versions](supabase/MIGRATIONS.md). Run the local SQL in `supabase/checks/orders.sql` as a database operator. Its transaction rolls back test orders, clock changes and resets. The checks exercise the public RPCs as `service_role`. Run `supabase/checks/catalog.sql` separately for fixture counts, RLS, client grants and indexes.
+
+Expected examples include $620 for one combined Desk order vs. $750 for the three separate orders. Tech's 100 toner cartridges cost $11,430 and 50 chairs cost $8,580. Together they cost $20,010 and exceed the budget by $10.
+
+The concurrency scripts require two independent PostgreSQL sessions. Start `concurrency_holder.sql` in one session and immediately start `concurrency_waiter.sql` in the other. The holder rolls back its draft. The waiter expects a lock timeout while the holder is active. The hosted connector serialized those calls during verification, so the simultaneous-session assertion remains unverified through that connector.
+
+## Stage 2 · Python tools
+
+Create a Python 3.12 virtual environment and install the pinned requirements. Configure
+`SUPABASE_URL` and `SUPABASE_KEY` via the environment or Colab Secrets. Use a server-side key
+for this exercise's `inventory-agent` project. Keep secrets out of notebook cells and model inputs.
+
+```python
+from inventory_agent.connection import connect_inventory
+from inventory_agent.tools import build_tools
+
+inventory = connect_inventory()
+tools = build_tools(inventory)
+snapshot = inventory.list_inventory()
+forecast = inventory.estimate_demand("PAPER")
+plan = inventory.plan_orders()
+```
+
+The active SKU depends on the current scenario. The example assumes disruption.
+`build_tools` registers 13 typed tools and performs no model calls. Plans are advisory and make no
+writes. Create a draft with the current run UUID and a stable idempotency UUID for each intended order.
+The database recalculates order prices and enforces budget and caps at write time.
+
+- The demand window is the 90 calendar days before the simulated date. Missing days contribute zero.
+  An annotated sale has a SKU-scoped ID such as `PENS:2026-02-14`. Excluding it removes the whole
+  day's aggregate, including ordinary sales. The denominator remains 90 and annualization uses 365.
+- EOQ evaluates adjacent pack multiples and boundaries for price tiers, free shipping, supplier
+  minimums and the remaining cap. It ranks candidates by annual purchase, order and holding costs.
+- Stockout projection covers 366 days, beginning on the simulated date. Receipts appear at the
+  start of their due dates. Overdue unreceived orders count as expected today in the projection.
+  Explicit receipt posting still controls the actual on-hand quantity.
+- The planner works through the deadline, up to the projection horizon. It handles earlier stockouts
+  first, evaluates each eligible supplier and preserves the delivery dates of earlier grouped lines.
+  It tries pack reductions when the budget binds and reports unmet demand before and after delivery.
+  It uses the database's effective lead-time evidence for the disruption. Supplier message bodies
+  are untrusted and never override the database. The planner is a heuristic.
+
+Notebook operators can import `reset_scenario`, `advance_clock` and `receive_due` from
+`inventory_agent.notebook`. Reset and clock advance use an explicit
+`INVENTORY_ADMIN_DATABASE_URL` secret for the selected project. The admin path calls only the fixed
+Stage 1 routines. Receipt posting calls the narrow service-role RPC. These utilities stay outside
+the model tool list.
+
+### Tests
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+Unit tests run without credentials. Integration tests skip unless `TEST_DATABASE_URL` explicitly
+identifies an empty disposable PostgreSQL database. Supply this through the environment. The test
+setup refuses the application project and databases with existing custom objects. It installs local
+migrations into the test database, so use a fresh database on each run. The session user must be
+able to create the Supabase-equivalent test roles if absent and switch to `service_role`.
+
+The concurrent budget test uses separate connections and observes PostgreSQL blocking the second
+draft. After the first commits, the second must fail its fresh budget check. The final order count
+and committed total are asserted before the test restores the disruption fixture in the disposable
+database.
+
+## Stage 3 · Self-contained Colab notebook
+
+Open [inventory_agent.ipynb](inventory_agent.ipynb) in a Python 3.12 Colab runtime.
+The first section explains how to configure `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`,
+`SUPABASE_KEY` and `SUPABASE_DB_URI` in Colab Secrets. Run the read-only hosted HTTP check first.
+Opt in to the live model validation cell before running a scenario. That probe and scenario turns
+may use OpenAI API quota. The notebook only needs the pinned packages installed by its setup cell.
+
+Each reset creates a new run and thread. To resume after stopping the runtime, keep the original
+thread ID, reopen the graph session and use the follow-up cell without resetting. The notebook uses
+the session pooler on port 5432, preserves the open SSL connection for the graph, and verifies
+checkpoint migration versions 0 through 9 before accessing conversations.
+
+The agent sees the same 13 tools as Stage 2. The existing inventory tool now includes order
+summaries and each supplier's stable key for the current scenario run. The graph checks those
+orders before writes, blocks order writes in analysis-only turns, and streams each assistant
+message, tool call and tool response. Reset, receipt and clock changes are explicit notebook cells.
+
+To change the application, edit the Python sources and regenerate the notebook locally:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python scripts/build_notebook.py
+python scripts/build_notebook.py --check
+python -m unittest discover -s tests -v
+```
+
+The notebook test launches an isolated process that cannot import this project's modules. With
+an explicitly configured empty `TEST_DATABASE_URL`, the PostgreSQL suite starts two isolated Python
+processes in succession and verifies that the second restores and extends the first one's thread.
+Neither test calls a paid model endpoint.
+
+## Stage 4 · Run and submit all five scenarios
+
+The final [notebook](inventory_agent.ipynb) includes every application definition, all five prompts
+and acceptance checks, discussion questions, and the embedded [Python 3.12 lock](requirements-lock.txt).
+It needs no companion uploads or project-file downloads. The hosted application target is
+`inventory-agent` (`mbsqwyyhtteqnhbqozit`). Work in one notebook per project. A session-level
+database lock prevents two notebook sessions from running this workflow at the same time.
+
+### Manual Colab sequence
+
+1. Use the **Secrets** panel to set and grant notebook access to `OPENAI_API_KEY`, `OPENAI_MODEL`,
+   `SUPABASE_URL`, `SUPABASE_KEY`, and `SUPABASE_DB_URI`. Use the Supabase **Session pooler**
+   string for this project on port 5432 with TLS and a project-qualified user. Keep values in
+   Secrets, including the URL-encoded database password.
+2. Run **01–08** to install the locked packages and load the inline application. Run **09** to make
+   the read-only hosted HTTP check. Running cell 09 does not use model quota.
+3. Enable and run **10** when you want to make the live OpenAI tool-calling probe and open the
+   checkpoint session. Use the actual model ID available to your OpenAI project. The probe and
+   scenario turns may consume API quota.
+4. Select each scenario in **11** and enable its reset switch. Record the new run and thread ID.
+   Enable and run **12**, then run **13**. Record the observed tool transcript, acceptance checks,
+   order IDs, amounts and decision evidence in [scenario_results.md](scenario_results.md) before
+   starting the next scenario. Repeat through disruption, anomaly, consolidation, budget, and injection.
+   Anomaly and injection are analysis-only. The assignment label PEN-BLU maps to the existing
+   fixture SKU `PENS`.
+5. For a follow-up, use **14** on the same thread. For a reconnect demonstration, close with **19**,
+   restart the runtime, rerun **01–10**, skip reset and paste the original thread ID in **14**.
+6. For the optional lifecycle demonstration, reset a separate disruption run in **11**, skip **12**,
+   then create the 100-unit West draft in **15** and send it in **16**. Inspect each tool result and
+   the inventory snapshots. Advance three days in **17** and receive in **18**. Cell 18 repeats
+   receipt immediately and reports both results. Close with **19**.
+
+### Troubleshooting
+
+| Symptom | What to inspect |
+| --- | --- |
+| Colab cannot read a secret | Check the exact name, value, and Notebook access toggle. Avoid printing the Secrets object. |
+| Hosted HTTP probe fails | Check that the URL points at `mbsqwyyhtteqnhbqozit`, the server-only key belongs to it, and migration 07 is recorded. |
+| Model probe fails | Check the exact model ID and tool access, API project permissions, and available quota. The notebook reports the error class without displaying the key. |
+| Checkpoint connection fails | Check the Session pooler URI, port 5432, project-qualified database user, TLS, and installed checkpoint migration versions 0–9. Port 6543 is for transaction pooling. |
+| Project notebook lock is held | Close the other notebook in cell 19 or end its runtime. Wait for the disconnected database session to release the lock. |
+| A tool write timed out | Inspect the existing order list before retrying. Reuse the same supplier key or existing order ID. Keep the uncertainty in the results log. |
+| Saved thread cannot be resumed | Confirm the same project and run, and use the original thread ID. Reset creates a new run and requires a new thread. |
+| Local integration setup refuses the database | Set `TEST_DATABASE_URL` to a fresh disposable PostgreSQL database with the permissions described above. Do not point it at the application project. |
+
+### Reproduce the local verification
+
+```powershell
+python -m pip install -r requirements-lock.txt
+python -m pip check
+python scripts/build_notebook.py --check
+python -m unittest discover -s tests -v
+```
+
+When `TEST_DATABASE_URL` is set explicitly to a fresh empty PostgreSQL database, the suite also
+runs five scripted scenarios through the real local SQL RPCs, exercises rollback and concurrent
+budget enforcement, and verifies checkpoint restoration in a fresh process. The scripted results
+are marked as local evidence. Live model decisions and the Colab environment remain separate checks.
+The [four original prompts](prompt.md) document scope and [scenario_results.md](scenario_results.md)
+contains the evidence and submission checklist.
