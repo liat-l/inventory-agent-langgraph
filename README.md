@@ -49,7 +49,7 @@ The concurrency scripts require two independent PostgreSQL sessions. Start `conc
 
 ## Stage 2 · Python tools
 
-Create a Python 3.12 virtual environment and install the pinned requirements. Configure
+Create a Python 3.12 or 3.13 virtual environment and install the pinned requirements. Configure
 `SUPABASE_URL` and `SUPABASE_KEY` via the environment or Colab Secrets. Use a server-side key
 for this exercise's `inventory-agent` project. Keep secrets out of notebook cells and model inputs.
 
@@ -108,7 +108,7 @@ database.
 
 ## Stage 3 · Self-contained Colab notebook
 
-Open [inventory_agent.ipynb](inventory_agent.ipynb) in a Python 3.12 Colab runtime.
+Open [inventory_agent.ipynb](inventory_agent.ipynb) in a Python 3.12 or 3.13 Colab runtime.
 The first section explains how to configure `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`,
 `SUPABASE_KEY` and `SUPABASE_DB_URI` in Colab Secrets. Run the read-only hosted HTTP check first.
 Opt in to the live model validation cell before running a scenario. That probe and scenario turns
@@ -141,7 +141,8 @@ Neither test calls a paid model endpoint.
 ## Stage 4 · Run and submit all five scenarios
 
 The final [notebook](inventory_agent.ipynb) includes every application definition, all five prompts
-and acceptance checks, discussion questions, and the embedded [Python 3.12 lock](requirements-lock.txt).
+and acceptance checks, discussion questions, and the embedded [dependency lock](requirements-lock.txt)
+shared by Python 3.12 and 3.13.
 It needs no companion uploads or project-file downloads. The hosted application target is
 `inventory-agent` (`mbsqwyyhtteqnhbqozit`). Work in one notebook per project. A session-level
 database lock prevents two notebook sessions from running this workflow at the same time.
@@ -184,6 +185,10 @@ database lock prevents two notebook sessions from running this workflow at the s
 | Local integration setup refuses the database | Set `TEST_DATABASE_URL` to a fresh disposable PostgreSQL database with the permissions described above. Do not point it at the application project. |
 
 ### Reproduce the local verification
+
+The compatibility check used Python 3.12.10 and 3.13.5 on Windows. Cell 01 ran with all 89
+exact pins, `pip check` passed, and all 20 tests passed on each version using disposable local
+PostgreSQL. A pip dry run also resolved Linux x86-64 wheels for both Python versions.
 
 ```powershell
 python -m pip install -r requirements-lock.txt

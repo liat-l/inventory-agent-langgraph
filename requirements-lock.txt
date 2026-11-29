@@ -1,4 +1,4 @@
-# Python 3.12 versions verified on Windows. Colab execution remains pending.
+# Shared pins for Python 3.12 and 3.13. Live Colab verification remains outstanding.
 annotated-types==0.8.0
 anyio==4.16.0
 attrs==26.1.0

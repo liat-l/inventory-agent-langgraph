@@ -82,10 +82,10 @@ def build():
         if line.strip() and not line.startswith("#")
     )
     section("Install pinned packages",
-            "Use a Python 3.12 runtime. If Colab requests a restart, restart before continuing.",
+            "Use a Python 3.12 or 3.13 runtime. If Colab requests a restart, restart before continuing.",
             "import subprocess\nimport sys\n\n"
-        "if sys.version_info[:2] != (3, 12):\n"
-        "    raise RuntimeError('Select a Python 3.12 Colab runtime.')\n\n"
+        "if sys.version_info[:2] not in ((3, 12), (3, 13)):\n"
+        "    raise RuntimeError(f'Use a Python 3.12 or 3.13 runtime. Found Python {sys.version.split()[0]}.')\n\n"
         f"packages = {json.dumps(list(pins), indent=4)}\n"
         "subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', *packages], check=True)",
         ("setup",))
@@ -246,7 +246,7 @@ def build():
 
     notebook = nbformat.v4.new_notebook(
         cells=cells, metadata={"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
-                               "language_info": {"name": "python", "version": "3.12"},
+                               "language_info": {"name": "python"},
                                "colab": {"name": "inventory_agent.ipynb"}},
     )
     nbformat.validate(notebook)
