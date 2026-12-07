@@ -26,8 +26,9 @@ def test_ui_operations_reload_and_dashboard():
     assert "19,440.00" in summary and "560.00" in summary
     assert orders[0][2:] == ["sent", "2026-03-04", "PAPER × 100", "$560.00"]
 
-    def respond(graph, service, thread, prompt, *, allow_orders, emit):
+    def respond(graph, service, thread, prompt, *, allow_orders, cancel_order_id, emit):
         assert not allow_orders
+        assert cancel_order_id is None
         messages[thread] = [HumanMessage(content=prompt), AIMessage(content="Order inspected.")]
 
     with patch("inventory_agent.ui.run_turn", side_effect=respond):

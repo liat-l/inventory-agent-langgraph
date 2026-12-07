@@ -39,6 +39,13 @@ demand and incoming units due after the deadline. The fixture's original disrupt
 At those terms 520 reams would cost $2,912. The instructor's 520/$2,937 example needs different
 inputs than the repository's migrated fixture.
 
+Cancellation requires the manager to authorize the exact order ID and the agent to have a matching
+supplier delay report. Enter that ID in the optional Gradio cancellation field or the notebook
+cancellation cell. Only sent, unreceived orders can change to cancelled. The reservation is released
+once, the original quantity stays charged to the cumulative cap, and the order stays out of scheduled
+receipts. A snapshot of the cancelled order, its lines, and its reason survives a scenario reset in
+the cancellation audit.
+
 | Scenario | Active products | Exercise |
 | --- | --- | --- |
 | Disruption | Paper | North's effective lead time is 21 days. West takes three days. |

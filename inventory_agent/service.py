@@ -192,6 +192,12 @@ class InventoryService:
         result = self._call("inventory_send_order", p_run_id=_uuid(run_id), p_order_id=_uuid(order_id))
         return self._show_order(result)
 
+    def cancel_order(self, run_id, order_id, reason):
+        result = self._call("inventory_cancel_order", p_run_id=_uuid(run_id),
+                            p_order_id=_uuid(order_id), p_reason=reason)
+        amounts = ("released_budget", "remaining_budget_before", "remaining_budget")
+        return {**result, **{field: money(result[field]) for field in amounts}}
+
     def log_decision(self, run_id, rationale):
         return {"decision_id": self._call("inventory_log_decision", p_run_id=_uuid(run_id), p_rationale=rationale)}
 

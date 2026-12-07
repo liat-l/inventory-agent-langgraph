@@ -210,7 +210,7 @@ class InventoryTests(unittest.TestCase):
 
         client = FakeSupabase([product("PENS", [offer("desk", "1")])])
         tools = {tool.name: tool for tool in build_tools(InventoryService(client))}
-        self.assertEqual(len(tools), 13)
+        self.assertEqual(len(tools), 14)
         self.assertTrue({"reset_scenario", "receive_due", "advance_clock"}.isdisjoint(tools))
         key = str(uuid4())
         payload = {"run_id": RUN, "supplier_id": "desk", "idempotency_key": key, "lines": [line("PENS", 100)]}

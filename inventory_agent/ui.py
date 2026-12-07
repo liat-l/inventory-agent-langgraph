@@ -1,6 +1,7 @@
 """Single-operator Gradio interface using the notebook's existing graph session."""
 from contextlib import contextmanager
 from threading import RLock
+from uuid import UUID
 
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -58,12 +59,13 @@ class InventoryUI:
             ]
             return thread, history, summary, orders
 
-    def send(self, thread, prompt, allow_orders):
+    def send(self, thread, prompt, allow_orders, cancel_order_id=None):
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8000:
             raise ValueError("Enter a message of 1–8000 characters.")
         with self.lock:
             thread, *_ = self.view(thread)
             run_turn(self.graph, self.service, thread, prompt.strip(), allow_orders=allow_orders,
+                     cancel_order_id=cancel_order_id,
                      emit=lambda _: None)
             return self.view(thread)
 
@@ -94,10 +96,14 @@ def build_ui(graph, service, connection):
         except Exception:
             raise gr.Error("The request could not be completed. Refresh and inspect the simulation before retrying.") from None
 
-    def send(thread, prompt, allow_orders):
+    def send(thread, prompt, allow_orders, cancel_order_id):
         if not prompt or not prompt.strip() or len(prompt) > 8000:
             raise gr.Error("Enter a message of 1–8000 characters.")
-        return (*invoke(operator.send, thread, prompt, allow_orders), "", False)
+        try:
+            approved = str(UUID(cancel_order_id.strip())) if cancel_order_id and cancel_order_id.strip() else None
+        except ValueError:
+            raise gr.Error("Enter a valid order UUID or leave the authorization field empty.") from None
+        return (*invoke(operator.send, thread, prompt, allow_orders, approved), "", False, "")
 
     def reset(thread, scenario, confirmed, seed):
         if not confirmed:
@@ -119,6 +125,7 @@ def build_ui(graph, service, connection):
                 chat = gr.Chatbot(label="Conversation", sanitize_html=True)
                 message = gr.Textbox(label="Message", placeholder="Ask about stock or replenishment")
                 allow = gr.Checkbox(label="Authorize simulated order writes for this turn")
+                cancel = gr.Textbox(label="Authorize cancellation for this order ID", placeholder="Optional order UUID")
                 send_button = gr.Button("Send", variant="primary")
             with gr.Column(scale=2):
                 summary = gr.Markdown()
@@ -136,8 +143,8 @@ def build_ui(graph, service, connection):
         view = [thread, chat, summary, orders]
         app.load(lambda thread: invoke(operator.view, thread), thread, view)
         refresh_button.click(lambda thread: invoke(operator.view, thread), thread, view)
-        send_button.click(send, [thread, message, allow], [*view, message, allow])
-        message.submit(send, [thread, message, allow], [*view, message, allow])
+        send_button.click(send, [thread, message, allow, cancel], [*view, message, allow, cancel])
+        message.submit(send, [thread, message, allow, cancel], [*view, message, allow, cancel])
         reset_button.click(reset, [thread, scenario, confirm, seed], [*view, confirm])
         advance_button.click(advance, [thread, days], view)
     return app

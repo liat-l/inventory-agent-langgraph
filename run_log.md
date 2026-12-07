@@ -31,3 +31,10 @@
 - Instructor quantity/cost target **FAIL** against the existing fixture. The verified no-incoming baseline and revised plan choose West, 190 reams and $1,064. The migrated unit price is $5.60 with zero fees, so an actual quote for 520 is $2,912. Historical prices and the no-incoming heuristic were preserved.
 - Supabase verified the migration 09 history entry `20261207195934`.
 - Pytest reported 30 passed and 23 subtests passed on disposable PostgreSQL. The regenerated notebook passed validation.
+
+## Task 5 · Cancellation
+
+- Migration 10 adds order status, an audit snapshot that survives demo reset, once-only budget release, receipt exclusion and a narrow service-role RPC. Cancelled quantities remain charged against cumulative caps.
+- Added the typed graph tool and explicit manager authorization for the exact order. Added tests for draft, unknown and received rejection, empty authorization and suspicious messages, rollback, budget, cap, audit and future deliveries, plus concurrent retries of the same clock destination.
+- The combined test initially shared its database connection between checkpoint and RPC work, which produced intermittent transport errors. It now uses separate sessions as production does. A subsequent assertion compared a formatted dollar string to a Decimal and was corrected.
+- The full suite reported 34 passed and 23 subtests passed with disposable PostgreSQL on both Python 3.12.10 and 3.13.5. Notebook generation and validation passed.

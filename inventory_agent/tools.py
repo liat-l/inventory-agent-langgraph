@@ -57,6 +57,10 @@ class Send(Inputs):
     order_id: UUID
 
 
+class Cancel(Send):
+    reason: Annotated[StrictStr, Field(min_length=1, max_length=1000)]
+
+
 class Decision(Inputs):
     run_id: UUID
     rationale: Annotated[StrictStr, Field(min_length=1, max_length=4000)]
@@ -89,6 +93,7 @@ def build_tools(service):
         ("plan_orders", Plan, "Suggest budget-feasible baskets in urgency order. Reports unresolved stockout gaps and makes no writes."),
         ("create_purchase_order", Draft, "Create a validated draft with a stable UUID idempotency key, reserving budget and caps."),
         ("send_purchase_order", Send, "Simulate sending the specified draft once. Does not contact a real supplier."),
+        ("cancel_order", Cancel, "Cancel the exact manager-authorized sent order after evaluating a supplier delay."),
         ("log_decision", Decision, "Store a concise decision rationale for the current run."),
     )
     return [

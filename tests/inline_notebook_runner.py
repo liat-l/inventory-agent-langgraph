@@ -29,7 +29,7 @@ class Script:
         self.steps = iter(responses)
 
     def bind_tools(self, tools, **kwargs):
-        assert len(tools) == 13
+        assert len(tools) == 14
         assert not {"reset_scenario", "receive_due", "inventory_existing_orders", "advance_clock"}.intersection(
             tool.name for tool in tools
         )

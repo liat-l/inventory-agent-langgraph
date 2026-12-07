@@ -270,6 +270,35 @@ def build():
         print(service.plan_orders())
     """)
 
+    section("Evaluate a delay and authorized cancellation",
+            "For the combined demonstration, reset disruption with seed 45 in cell 11. Create and send "
+            "the West draft in cells 15–16, then advance to 2026-03-02 in cell 17. Review the paper sale "
+            "and West delay before entering the exact sent order ID below. See scenarios.md for the recorded run. "
+            "Run cell 19 to close connections after completing the demonstration.", """
+    authorized_order_id = ""  # @param {type:"string"}
+    evaluate_cancellation_now = False  # @param {type:"boolean"}
+    if evaluate_cancellation_now:
+        order_id = authorized_order_id.strip()
+        if not order_id:
+            raise ValueError("Enter the exact order ID you authorize for cancellation.")
+        _ = run_turn(
+            graph, service, thread_id,
+            f"Evaluate the West supplier delay and cancel order {order_id} only if the delay merits it. "
+            "Compare the reported lead time and stockout risk. Do not make a new purchase.",
+            cancel_order_id=order_id,
+        )
+        print(service.list_inventory())
+    """)
+
+    add("markdown", """
+    ## Validation
+
+    The generated notebook is checked for valid Jupyter structure, code syntax, cleared outputs,
+    synchronized dependencies, and isolated execution of the repository imports. The actual
+    PostgreSQL and browser test results are recorded in run_log.md. The combined scenario evidence
+    states which model and runtime were used and which live checks remain outstanding.
+    """)
+
     notebook = nbformat.v4.new_notebook(
         cells=cells, metadata={"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
                                "language_info": {"name": "python"},
