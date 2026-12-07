@@ -38,3 +38,34 @@
 - Added the typed graph tool and explicit manager authorization for the exact order. Added tests for draft, unknown and received rejection, empty authorization and suspicious messages, rollback, budget, cap, audit and future deliveries, plus concurrent retries of the same clock destination.
 - The combined test initially shared its database connection between checkpoint and RPC work, which produced intermittent transport errors. It now uses separate sessions as production does. A subsequent assertion compared a formatted dollar string to a Decimal and was corrected.
 - The full suite reported 34 passed and 23 subtests passed with disposable PostgreSQL on both Python 3.12.10 and 3.13.5. Notebook generation and validation passed.
+
+## Hosted verification
+
+- The existing project was resumed without creating a project or replaying its seven original migrations. All three extension migrations were applied and appear in [the verified migration history](supabase/MIGRATIONS.md).
+- A rollback-only exercise on hosted PostgreSQL observed paper sales of 20, a 10-day supplier delay, cancellation, a $560 release, a $0 replay release, $20,000 remaining, a cancellation audit record, and 98 paper reams on March 4 after excluding the cancelled receipt.
+- Catalog checks observed all four sales/cancellation columns, a validated cancellation constraint, and service-role-only cancellation execution. The service role lacks clock advancement.
+- Readback after rollback still showed Anomaly on March 1, no orders, 2,160 sales rows, five fixture messages and zero cancellation audit rows.
+- Executed the notebook's pinned setup cell and ran `pip check` successfully on both local Python versions. All 22 code cells have empty outputs and execution counts.
+
+## Acceptance checklist
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| All five implementation stages and separate commits | PASS | Working specifications 05–09 and the extension branch history. |
+| Previous scenarios, order idempotency, budget caps, checkpoint restoration | PASS | Original regressions, scripted PostgreSQL exercise, and isolated reconnect test. The sales-driven receipt expectations were updated as described under Task 2. |
+| Shared Gradio/Notebook agent, controls, dashboard and refresh | PASS | Automated callbacks, isolated notebook tests, and a local Edge smoke with scripted chat. |
+| Live Gradio answer with hosted OpenAI | NOT VERIFIED | Model discovery returned HTTP 401. |
+| Daily sales, nonnegative stock, unmet demand, 90-day forecast, same-day receipts and post-deadline sales | PASS | Local SQL and service tests, including concurrent same-destination requests and forced rollback. |
+| Paper schedule exactly matches both the prior fixture and the new table | FAIL | The two sequences differ. Generated paper sales match the instructor's explicit quantities. Historical rows retain the seed values. |
+| Reproducible messages and dates, unchanged master data, delay override | PASS | Split-interval seeded SQL tests and tool-level evidence. |
+| Supplier instructions cannot authorize purchases or cancellation | PASS | Scripted malicious-message tests forced write attempts and observed graph rejection. Live-model behavior is outstanding. |
+| Late deliveries and insufficient deadline coverage | PASS | March 5 reorder and both $300 coverage cases, plus dated multi-arrival tests. |
+| Disruption target of West, 520 units, $2,937 | FAIL | Actual preserved fixture result is West, 190 units and $1,064. A 520-unit quote is $2,912. |
+| Cancellation, audit, retry, refunds and delivery exclusion | PASS | Local PostgreSQL and hosted rollback-only checks. |
+| Combined run with implemented agent graph and actual database | PASS | [Observed combined scenario](scenarios.md) using a scripted model. |
+| Combined run with live OpenAI and actual Colab runtime | NOT VERIFIED | HTTP 401 from the available credential. Colab runtime was not executed. |
+| Notebook structure, source imports, setup and cleared output | PASS | Generator comparison, syntax/schema checks, two local Python environments and isolated checkout imports. |
+
+Baseline pytest reported 12 passed and 8 skipped before a disposable database was configured. Final pytest reported 34 passed and 0 failed per Python version with PostgreSQL, including 23 passing subtests.
+
+The final Edge smoke test passed dashboard rendering, send, reload restoration, advance, and confirmed reset with scripted callbacks. The Gradio/Starlette deprecation warning remained. A credential-pattern scan over Git history and staged project files found no credentials. The SQL URL found in the tests is a placeholder. The only environment template includes placeholders, and notebook output cells are empty.

@@ -1,8 +1,21 @@
-# Inventory agent with LangGraph
+# Inventory Agent with LangGraph
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/liat-l/inventory-agent-langgraph/blob/inventory-agent-extension/inventory_agent.ipynb)
 
-**Live Colab verification is outstanding.** This includes setup in the Colab runtime, hosted HTTP and SSL pooler access, live OpenAI runs for all five scenarios, and checkpoint reconnection. The recorded scenario results come from local runs with scripted model responses.
+This university exercise extends a simulated inventory manager that already supported demand estimates, EOQ, purchasing, five seeded exercises and persistent LangGraph conversations. The extension adds a Gradio operator interface, continuous sales, seeded supplier messages, arrival-aware planning and transactional cancellation.
+
+The notebook and Gradio call the same LangGraph and typed tools. Python computes forecasts and recommendations. PostgreSQL owns purchases, the simulation clock, sales, receipts and cancellation. Administrative time and reset actions use a separate server-side database path. LangGraph stores conversation checkpoints in the existing PostgreSQL schema.
+
+| Path | Contents |
+| --- | --- |
+| `inventory_agent/` | Shared graph, tool schemas, service, forecasting, persistence and Gradio app |
+| `inventory_agent.ipynb` and `scripts/build_notebook.py` | Repository-backed walkthrough and its generator |
+| `supabase/migrations/` and `supabase/checks/` | Numbered migrations and rollback-only checks |
+| `tests/` | Unit, browser-callback, graph, checkpoint and PostgreSQL tests |
+| `prompts/` | Verbatim master assignment and working specifications 05–09 |
+| [scenarios.md](scenarios.md) and [run_log.md](run_log.md) | Combined run evidence and acceptance checklist |
+
+**Live Colab and OpenAI verification are outstanding.** The available OpenAI credential returned HTTP 401. The observed combined run used real application code and PostgreSQL with scripted model responses.
 
 ## Gradio operator interface
 
@@ -56,7 +69,7 @@ the cancellation audit.
 
 ## Database interface
 
-The six public RPCs run with caller privileges and grant execution to the server-side service role. Keep the API credential in the application environment or secret store. Future model tools should expose a fixed set of typed operations with validated inputs.
+The public inventory RPCs run with caller privileges and grant execution to the server-side service role. Keep the API credential in the application environment or secret store. Future model tools should expose a fixed set of typed operations with validated inputs.
 
 | RPC | Purpose |
 | --- | --- |
@@ -66,8 +79,10 @@ The six public RPCs run with caller privileges and grant execution to the server
 | `inventory_send_order(run_id, order_id)` | Simulate sending once and calculate the due date |
 | `inventory_receive_due(run_id)` | Post each due receipt once and return the newly received order IDs |
 | `inventory_log_decision(run_id, rationale)` | Store a decision in the current run |
+| `inventory_existing_orders(run_id)` and `inventory_scheduled_receipts(run_id, sku)` | Read order status and dated inbound stock |
+| `inventory_cancel_order(run_id, order_id, reason)` | Cancel an undelivered sent order and audit the budget release |
 
-The PostgREST argument names use the `p_` prefix. Order totals use the highest qualifying all-unit tier per line and include the supplier's ordering and shipping fees. Drafts, sent orders and received orders continue to count toward the run's cumulative caps and budget. Only sent, unreceived lines contribute to on-order stock.
+The PostgREST argument names use the `p_` prefix. Order totals use the highest qualifying all-unit tier per line and include the supplier's ordering and shipping fees. Draft, sent, and received orders count toward budget and cumulative caps. Cancelled orders continue to count toward the cumulative cap and release their budget reservation. Only sent, unreceived and uncancelled lines contribute to on-order stock.
 
 Database operators can call `inventory.reset_demo('disruption')` to restore the fixture data and receive a fresh run UUID. Reset clears prior demo orders and decisions. Use `inventory.advance_clock_to(run_id, date)` to advance time explicitly. These admin functions are outside the public API and unavailable to the service role.
 
@@ -79,7 +94,7 @@ The dedicated `inventory_checkpoints` schema freezes upstream PostgresSaver DDL 
 
 ## Verification
 
-See [applied migration versions](supabase/MIGRATIONS.md). Run the local SQL in `supabase/checks/orders.sql` as a database operator. Its transaction rolls back test orders, clock changes and resets. The checks exercise the public RPCs as `service_role`. Run `supabase/checks/catalog.sql` separately for fixture counts, RLS, client grants and indexes.
+See [applied migration versions](supabase/MIGRATIONS.md). On the existing hosted project, verify the migration history before applying any missing migrations 08–10 in order. Do not replay migrations already registered. On a clean disposable PostgreSQL target the test harness creates the required roles and applies all ten local migrations. `supabase/checks/extension.sql` exercises the extension as a database operator and rolls back its fixture. Run the local SQL in `supabase/checks/orders.sql` as a database operator. Its transaction rolls back test orders, clock changes and resets. The checks exercise the public RPCs as `service_role`. Run `supabase/checks/catalog.sql` separately for fixture counts, RLS, client grants and indexes.
 
 Expected examples include $620 for one combined Desk order vs. $750 for the three separate orders. Tech's 100 toner cartridges cost $11,430 and 50 chairs cost $8,580. Together they cost $20,010 and exceed the budget by $10.
 
@@ -103,7 +118,7 @@ plan = inventory.plan_orders()
 ```
 
 The active SKU depends on the current scenario. The example assumes disruption.
-`build_tools` registers 13 typed tools and performs no model calls. Plans are advisory and make no
+`build_tools` registers 14 typed tools and performs no model calls. Plans are advisory and make no
 writes. Create a draft with the current run UUID and a stable idempotency UUID for each intended order.
 The database recalculates order prices and enforces budget and caps at write time.
 
@@ -130,7 +145,7 @@ the model tool list.
 ### Tests
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m pytest -q
 ```
 
 Unit tests run without credentials. Integration tests skip unless `TEST_DATABASE_URL` explicitly
@@ -157,7 +172,7 @@ thread ID, reopen the graph session and use the follow-up cell without resetting
 the session pooler on port 5432, preserves the open SSL connection for the graph, and verifies
 checkpoint migration versions 0 through 9 before accessing conversations.
 
-The agent sees the same 13 tools as Stage 2. The existing inventory tool now includes order
+The notebook and Gradio expose the same 14 typed tools through the graph. The existing inventory tool now includes order
 summaries and each supplier's stable key for the current scenario run. The graph checks those
 orders before writes, blocks order writes in analysis-only turns, and streams each assistant
 message, tool call and tool response. Reset, receipt and clock changes are explicit notebook cells.
@@ -168,7 +183,7 @@ To change the application, edit the Python sources and regenerate the notebook l
 python -m pip install -r requirements-dev.txt
 python scripts/build_notebook.py
 python scripts/build_notebook.py --check
-python -m unittest discover -s tests -v
+python -m pytest -q
 ```
 
 The notebook test launches an isolated process and verifies imports resolve to this checkout. With
@@ -205,9 +220,10 @@ database lock prevents two notebook sessions from running this workflow at the s
 5. For a follow-up, use **14** on the same thread. For a reconnect demonstration, close with **19**,
    restart the runtime, rerun **01–10**, skip reset and paste the original thread ID in **14**.
 6. For the optional lifecycle demonstration, reset a separate disruption run in **11**, skip **12**,
-   then create the 100-unit West draft in **15** and send it in **16**. Inspect each tool result and
-   the inventory snapshots. Advance three days in **17** and receive in **18**. Cell 18 repeats
-   receipt immediately and reports both results. Close with **19**.
+   then create the 100-unit West draft in **15** and send it in **16**. Advance to March 4
+   in **17** to post its receipt after sales on March 1–3. Cell **18** confirms receipt
+   processing is idempotent. Run the optional Gradio and extension demonstrations in cells **20–22**
+   before closing with **19**.
 
 ### Troubleshooting
 
@@ -224,15 +240,17 @@ database lock prevents two notebook sessions from running this workflow at the s
 
 ### Reproduce the local verification
 
-The compatibility check used Python 3.12.10 and 3.13.5 on Windows. Cell 01 ran with all 89
-exact pins, `pip check` passed, and all 20 tests passed on each version using disposable local
-PostgreSQL. A pip dry run also resolved Linux x86-64 wheels for both Python versions.
+The extension suite passed 34 tests with 23 subtests on each of Python 3.12.10 and 3.13.5 using
+disposable local PostgreSQL. See [run_log.md](run_log.md) for stage results, hosted verification
+and browser coverage. Read the [combined scenario](scenarios.md) for seeded evidence and instructions.
+[.env.example](.env.example) lists configuration names and placeholders. Set the values in the
+process environment for local execution or in the Colab Secrets panel.
 
 ```powershell
 python -m pip install -r requirements-lock.txt
 python -m pip check
 python scripts/build_notebook.py --check
-python -m unittest discover -s tests -v
+python -m pytest -q
 ```
 
 When `TEST_DATABASE_URL` is set explicitly to a fresh empty PostgreSQL database, the suite also

@@ -1,5 +1,9 @@
 # Inventory agent scenario results
 
+These results document the original assignment fixture and behavior. The extension
+adds automatic sales and receipts, and its current evidence is in [scenarios.md](scenarios.md)
+and [run_log.md](run_log.md).
+
 **Observed locally on November 29, 2026.** All five scenarios ran through the actual LangGraph and PostgreSQL RPCs on a disposable, explicitly configured PostgreSQL 17.10 database. The model responses were scripted. A reset and fresh thread preceded each scenario. The record below captures what the tools and database returned. Independent OpenAI model behavior in Colab remains unobserved.
 
 ## 1. Disruption

@@ -1,5 +1,6 @@
 .env
 .env.*
+!.env.example
 .envrc
 .venv/
 venv/
@@ -31,6 +32,10 @@ secrets.toml
 *.temp
 *.swp
 *.bak
+*.dump
+*.backup
+*.sql.gz
+test-thread.json
 ~$*
 .DS_Store
 Thumbs.db
