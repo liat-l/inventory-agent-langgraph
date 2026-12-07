@@ -32,6 +32,13 @@ The generator hashes the seed and ISO date and picks from the run's active suppl
 Splitting an interval leaves the message sequence reproducible. A delay claim can be evaluated as an
 explicit supplier-options override. It never edits master terms, actual due dates or prices.
 
+Reorder points include only receipts due within the comparison lead time and flag stockout gaps
+before replenishment. Planning measures coverage by date through the deadline and reports uncovered
+demand and incoming units due after the deadline. The fixture's original disruption plan is West,
+190 reams at $1,064. West has a $5.60 unit price and no order fee in the existing migration.
+At those terms 520 reams would cost $2,912. The instructor's 520/$2,937 example needs different
+inputs than the repository's migrated fixture.
+
 | Scenario | Active products | Exercise |
 | --- | --- | --- |
 | Disruption | Paper | North's effective lead time is 21 days. West takes three days. |

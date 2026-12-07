@@ -23,3 +23,11 @@
 - The initial run found a missing test import. After adding it, pytest reported 26 passed and 21 subtests passed on disposable PostgreSQL. Notebook regeneration and validation passed.
 - The resumed Supabase project returned the seven baseline migrations, zero orders and unchanged historical row counts. Migration 08 was applied and its history entry `20261207195832` was verified.
 - The available OpenAI credential was checked for the live combined run. Model discovery returned HTTP 401. No live model response was observed.
+
+## Task 4 · Arrival-aware planning
+
+- Reorder-point checks now distinguish on-hand quantities from arrivals inside the lead time and expose the projected first stockout. The planner calculates coverage for each date and reports deadline warnings and late incoming units.
+- Added March 5 reorder, $300 deadline warning with both receipt dates, same-day and multiple-arrival coverage, and a PostgreSQL baseline regression against the actual disruption fixture.
+- Instructor quantity/cost target **FAIL** against the existing fixture. The verified no-incoming baseline and revised plan choose West, 190 reams and $1,064. The migrated unit price is $5.60 with zero fees, so an actual quote for 520 is $2,912. Historical prices and the no-incoming heuristic were preserved.
+- Supabase verified the migration 09 history entry `20261207195934`.
+- Pytest reported 30 passed and 23 subtests passed on disposable PostgreSQL. The regenerated notebook passed validation.

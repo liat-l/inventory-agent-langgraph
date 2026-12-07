@@ -262,6 +262,14 @@ def build():
         )
     """)
 
+    section("Inspect arrival-aware planning",
+            "Compare on-hand inventory with due dates and review any uncovered demand.", """
+    if "service" in globals():
+        active = service.list_inventory()
+        print(active["existing_orders"])
+        print(service.plan_orders())
+    """)
+
     notebook = nbformat.v4.new_notebook(
         cells=cells, metadata={"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
                                "language_info": {"name": "python"},

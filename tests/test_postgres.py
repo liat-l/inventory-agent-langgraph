@@ -189,6 +189,22 @@ class PostgresTests(unittest.TestCase):
                 "select lead_days from inventory.supplier_products where supplier_id='west' and sku='PAPER'",
             ).fetchone()[0], 3)
 
+    def test_disruption_no_incoming_matches_the_existing_migrated_fixture(self):
+        from psycopg.rows import dict_row
+        from scenario_walkthrough import PostgreSQLRpc
+        from inventory_agent.service import InventoryService
+
+        with self.transaction() as conn:
+            self.reset(conn, "disruption")
+            conn.row_factory = dict_row
+            service = InventoryService(PostgreSQLRpc(conn))
+            plan = service.plan_orders()
+            self.assertEqual(plan["outcomes"][0]["quantity"], 190)
+            self.assertEqual(plan["orders"][0]["supplier_id"], "west")
+            self.assertEqual(plan["total"], "1064.00")
+            self.assertEqual(service.order_total_cost("west", [{"sku": "PAPER", "units": 520}])["total"],
+                             "2912.00")
+
     def test_idempotency_and_rollback(self):
         with self.connect() as before:
             baseline = before.execute("select run_id from inventory.demo_state").fetchone()[0]

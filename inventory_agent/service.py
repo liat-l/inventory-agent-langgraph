@@ -6,7 +6,7 @@ from uuid import UUID
 
 from .planning import (
     ZERO, average_demand, ceil_pack, cost_basket, decimal, display_cost, eoq_candidates,
-    money, project_stock,
+    money, project_stock, replenishment_need,
 )
 
 
@@ -123,9 +123,17 @@ class InventoryService:
         daily, _ = self._demand(snapshot, sku, exclude_sales_ids)
         lead = offer["effective_lead_days"]
         point = daily * lead + product["safety_stock"]
-        position = product["on_hand"] + product["on_order"]
-        return {"sku": sku, "lead_days": lead, "inventory_position": position,
-                "reorder_point": str(point), "at_or_below_reorder_point": position <= point}
+        start = date.fromisoformat(snapshot["simulated_date"])
+        receipts = self._receipts(snapshot, sku)
+        timely = sum(row["units"] for row in receipts
+                     if date.fromisoformat(row["due_on"]) <= start + timedelta(days=lead))
+        position = product["on_hand"] + timely
+        gaps = project_stock(product["on_hand"], daily, start, receipts)
+        lead_gap = bool(receipts and gaps and gaps[0] < start + timedelta(days=lead))
+        return {"sku": sku, "lead_days": lead, "on_hand": product["on_hand"],
+                "incoming_units_within_lead_time": timely, "inventory_position": position,
+                "projected_stockout_on": gaps[0].isoformat() if gaps else None,
+                "reorder_point": str(point), "at_or_below_reorder_point": position <= point or lead_gap}
 
     def _receipts(self, snapshot, sku):
         return self._call("inventory_scheduled_receipts", p_run_id=snapshot["run_id"], p_sku=sku)
@@ -206,6 +214,7 @@ class InventoryService:
         spent = ZERO
         for _, sku, product, daily, receipts, baseline in sorted(entries, key=lambda item: item[:2]):
             candidates = []
+            late_incoming = sum(row["units"] for row in receipts if date.fromisoformat(row["due_on"]) > deadline)
             for supplier, offer in self._offers(product).items():
                 lead = offer["effective_lead_days"]
                 due = start + timedelta(days=lead)
@@ -222,9 +231,11 @@ class InventoryService:
                 if group_due >= start + timedelta(days=days):
                     continue
                 before_due = [day for day in baseline if day < group_due]
-                inbound = sum(r["units"] for r in receipts if date.fromisoformat(r["due_on"]) <= deadline)
-                need = max(ZERO, daily * (days - len(before_due)) + product["safety_stock"]
-                           - product["on_hand"] - inbound)
+                if receipts:
+                    need = replenishment_need(product["on_hand"], daily, start, group_due, days,
+                                              receipts, product["safety_stock"])
+                else:
+                    need = max(ZERO, daily * (days - len(before_due)) + product["safety_stock"] - product["on_hand"])
                 if not baseline and need == 0:
                     continue
                 pack = offer["pack"]
@@ -261,6 +272,9 @@ class InventoryService:
                 outcomes.append({"sku": sku, "planned": False,
                                  "stockout_on": baseline[0].isoformat() if baseline else None,
                                  "uncovered_days": len(baseline),
+                                 "incoming_after_deadline_units": late_incoming,
+                                 "coverage_warning": "No affordable eligible order covers demand through the deadline."
+                                 if baseline else None,
                                  "reason": "no feasible improving order" if baseline else "no feasible order or stock sufficient"})
                 continue
             rank, supplier, offer, units, due, group_due, gaps = min(candidates, key=lambda item: item[0])
@@ -271,6 +285,9 @@ class InventoryService:
                 "baseline_stockout_on": baseline[0].isoformat() if baseline else None,
                 "stockout_on": gaps[0].isoformat() if gaps else None, "uncovered_days": len(gaps),
                 "gap_before_delivery_days": sum(day < group_due for day in gaps),
+                "incoming_after_deadline_units": late_incoming,
+                "coverage_warning": "The feasible order leaves uncovered demand before or on the deadline."
+                if gaps else None,
                 "lead_evidence": {
                     "master_days": offer["master_lead_days"], "effective_days": offer["effective_lead_days"],
                     "source": "trusted scenario disruption" if offer["effective_lead_days"] != offer["master_lead_days"]

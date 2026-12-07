@@ -62,6 +62,39 @@ def line(sku, units):
 
 
 class InventoryTests(unittest.TestCase):
+    def test_late_arrival_does_not_prevent_early_reorder(self):
+        paper = product("PAPER", [offer("west", "5.60")], on_hand=80, safety=40)
+        paper["on_order"] = 200
+        client = FakeSupabase([paper], {"PAPER": sales(1800)},
+                              {"PAPER": [{"due_on": "2026-03-12", "units": 200}]})
+        reorder = InventoryService(client).reorder_point("PAPER", "west")
+        self.assertEqual(reorder["inventory_position"], 80)
+        self.assertTrue(reorder["at_or_below_reorder_point"])
+        self.assertEqual(reorder["projected_stockout_on"], "2026-03-05")
+
+    def test_unaffordable_deadline_coverage_with_late_receipts(self):
+        west = offer("west", "5.60", moq=100, fee=0, shipping=0, free_at=0)
+        paper = product("PAPER", [west], on_hand=160, safety=40)
+        for due in ("2026-03-12", "2026-03-18"):
+            with self.subTest(due=due):
+                client = FakeSupabase([paper], {"PAPER": sales(1800)},
+                                      {"PAPER": [{"due_on": due, "units": 200}]}, budget=300)
+                plan = InventoryService(client).plan_orders()
+                self.assertEqual(plan["orders"], [])
+                outcome = plan["outcomes"][0]
+                self.assertEqual(outcome["stockout_on"], "2026-03-09")
+                self.assertIn("deadline", outcome["coverage_warning"])
+                self.assertEqual(outcome["incoming_after_deadline_units"], 200 if due.endswith("18") else 0)
+
+    def test_budget_feasible_plan_covers_gap_before_multiple_incoming_orders(self):
+        offer_row = offer("west", "1", moq=10, fee=0, shipping=0)
+        paper = product("PAPER", [offer_row], on_hand=80)
+        receipts = [{"due_on": "2026-03-04", "units": 20}, {"due_on": "2026-03-12", "units": 200}]
+        client = FakeSupabase([paper], {"PAPER": sales(1800)}, {"PAPER": receipts})
+        plan = InventoryService(client).plan_orders()
+        self.assertEqual(plan["outcomes"][0]["quantity"], 120)
+        self.assertEqual(plan["outcomes"][0]["uncovered_days"], 0)
+
     def test_supplier_delay_override_is_evidence_scoped(self):
         client = FakeSupabase([product("PAPER", [offer("west", "5.60")])])
         client.snapshot["supplier_messages"] = [
