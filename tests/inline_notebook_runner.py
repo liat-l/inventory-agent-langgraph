@@ -1,5 +1,4 @@
-"""Execute notebook code in an isolated process with a scripted model and only its inline application."""
-import importlib.abc
+"""Execute notebook code in an isolated process with a scripted model and its repository-backed application."""
 import json
 import os
 from pathlib import Path
@@ -12,15 +11,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 
-class BlockProjectImports(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == "inventory_agent" or fullname.startswith("inventory_agent."):
-            raise ImportError("Repository-local modules are unavailable in this test")
-
-
-sys.meta_path.insert(0, BlockProjectImports())
 notebook = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-scope = {"__name__": __name__}
+scope = {"__name__": __name__, "sys": sys}
 for cell in notebook["cells"]:
     if cell["cell_type"] == "code":
         src = "".join(cell["source"])
@@ -28,7 +20,8 @@ for cell in notebook["cells"]:
         assert not cell["outputs"] and cell["execution_count"] is None
         if "application" in cell["metadata"].get("tags", ()):
             exec(src, scope, scope)
-assert not any(m == "inventory_agent" or m.startswith("inventory_agent.") for m in sys.modules)
+assert Path(sys.modules["inventory_agent"].__file__).resolve().parent == Path.cwd() / "inventory_agent"
+os.chdir(Path(sys.argv[1]).parent)
 
 
 class Script:
@@ -36,7 +29,7 @@ class Script:
         self.steps = iter(responses)
 
     def bind_tools(self, tools, **kwargs):
-        assert len(tools) == 13
+        assert len(tools) == 14
         assert not {"reset_scenario", "receive_due", "inventory_existing_orders", "advance_clock"}.intersection(
             tool.name for tool in tools
         )

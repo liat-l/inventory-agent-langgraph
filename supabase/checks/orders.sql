@@ -94,10 +94,11 @@ begin
   reset role;
   assert inventory.advance_clock(run,3) = date '2026-03-04';
   set local role service_role;
-  assert public.inventory_receive_due(run) = array[(po->>'order_id')::uuid];
+  assert (select received_on from inventory.purchase_orders where order_id = (po->>'order_id')::uuid)
+    = date '2026-03-04';
   assert cardinality(public.inventory_receive_due(run)) = 0;
   assert (public.inventory_snapshot() #>> '{products,0,on_order}')::int = 0;
-  assert (public.inventory_snapshot() #>> '{products,0,on_hand}')::int = 260;
+  assert (public.inventory_snapshot() #>> '{products,0,on_hand}')::int = 198;
   assert (public.inventory_snapshot() #>> '{products,0,remaining_cap}')::int = 600;
   assert public.inventory_log_decision(run,'Use West to arrive before the deadline.') is not null;
 

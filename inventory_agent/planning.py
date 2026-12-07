@@ -105,13 +105,18 @@ def eoq_candidates(offer, annual_demand, holding_rate, cap):
     return sorted(results)
 
 
-def project_stock(on_hand, daily_demand, start, receipts, days=366):
-    """Receive at the start of each day, then attempt to satisfy that day's demand."""
-    demand = decimal(daily_demand)
+def dated_receipts(start, receipts):
     inbound = {}
     for receipt in receipts:
         due = max(start, date.fromisoformat(receipt["due_on"]))
         inbound[due] = inbound.get(due, 0) + receipt["units"]
+    return inbound
+
+
+def project_stock(on_hand, daily_demand, start, receipts, days=366):
+    """Receive at the start of each day, then attempt to satisfy that day's demand."""
+    demand = decimal(daily_demand)
+    inbound = dated_receipts(start, receipts)
     balance = decimal(on_hand)
     gaps = []
     for offset in range(days):
@@ -121,6 +126,21 @@ def project_stock(on_hand, daily_demand, start, receipts, days=366):
             gaps.append(day)
         balance = max(ZERO, balance - demand)
     return gaps
+
+
+def replenishment_need(on_hand, daily, start, due, days, receipts, safety_stock):
+    """Units delivered on due that cover every later demand prefix and closing safety stock."""
+    inbound = dated_receipts(start, receipts)
+    balance = decimal(on_hand)
+    needed = ZERO
+    for offset in range(days):
+        day = start + timedelta(days=offset)
+        balance += inbound.get(day, 0) - daily
+        if day < due:
+            balance = max(ZERO, balance)
+        else:
+            needed = max(needed, -balance)
+    return max(needed, safety_stock - balance)
 
 
 def average_demand(rows, as_of, exclude_sales_ids):

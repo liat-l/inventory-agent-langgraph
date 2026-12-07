@@ -1,5 +1,4 @@
-"""Build the self-contained Colab notebook and validate every generated cell."""
-import ast
+"""Build the repository-backed Colab notebook and validate every generated cell."""
 import json
 from pathlib import Path
 import sys
@@ -9,30 +8,6 @@ import nbformat
 
 ROOT = Path(__file__).resolve().parents[1]
 DESTINATION = ROOT / "inventory_agent.ipynb"
-MODULES = (
-    ("Deterministic calculations", "planning"),
-    ("Supabase RPC service", "service"),
-    ("Project connection setup", "connection"),
-    ("Typed model-facing tools", "tools"),
-    ("Agent instructions and explicit LangGraph", "agent"),
-    ("Checkpoint session and notebook utilities", "persistence"),
-    ("Scenario prompts and acceptance checks", "scenarios"),
-)
-
-
-def inline_source(module):
-    path = ROOT / "inventory_agent" / f"{module}.py"
-    text = path.read_text(encoding="utf-8-sig")
-    relative_import_lines = {
-        number
-        for node in ast.parse(text).body
-        if isinstance(node, ast.ImportFrom) and node.level
-        for number in range(node.lineno, node.end_lineno + 1)
-    }
-    return "\n".join(line for number, line in enumerate(text.splitlines(), 1)
-                     if number not in relative_import_lines).rstrip()
-
-
 def build():
     cells = []
     step = 0
@@ -56,7 +31,7 @@ def build():
     are simulated. Run cells **01–09** first. Enable and run cell **10** to validate your live model and open the session.
     For each of the five scenarios, select it in **11**, enable and run reset, enable and run **12**, and record
     the evidence from **12–13** before starting the next scenario. Operate one notebook per project at a time.
-    All application code is included below. Only third-party Python packages are installed.
+    The notebook imports the same application modules as the Gradio interface.
 
     ## Configure Colab Secrets
 
@@ -90,8 +65,30 @@ def build():
         "subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', *packages], check=True)",
         ("setup",))
 
-    for title, module in MODULES:
-        section(title, "Run this application definition cell.", inline_source(module), ("application", module))
+    section("Load the extension branch", "Run from the repository folder locally. Colab fetches the extension branch.", """
+    from pathlib import Path
+    repository = Path.cwd()
+    if "google.colab" in sys.modules:
+        repository = Path("/content/inventory-agent-extension")
+        branch = "inventory-agent-extension"
+        if not repository.exists():
+            subprocess.run(["git", "clone", "--quiet", "--single-branch", "--branch", branch,
+                            "https://github.com/liat-l/inventory-agent-langgraph.git", str(repository)], check=True)
+        else:
+            subprocess.run(["git", "-C", str(repository), "pull", "--ff-only", "origin", branch], check=True)
+    if not (repository / "inventory_agent" / "ui.py").is_file():
+        raise RuntimeError("Start the local notebook in the extension checkout.")
+    sys.path.insert(0, str(repository))
+    """, ("application", "checkout"))
+    for title, imports in (
+        ("Load service", "from inventory_agent.agent import AgentInventoryService"),
+        ("Load graph", "from inventory_agent.agent import build_inventory_graph, validate_openai_model"),
+        ("Load conversation operations", "from inventory_agent.agent import new_thread_id, run_turn, restore_conversation"),
+        ("Load database operations", "from inventory_agent.persistence import (_connect_checkpoints, open_supabase_checkpoints, close_notebook_session, reset_notebook_scenario, advance_clock_to, notebook_receive_due, simulated_sales)"),
+        ("Load scenario checks", "from inventory_agent.scenarios import SCENARIO_PROMPTS, scenario_acceptance"),
+        ("Load connection setup", "from inventory_agent.connection import secret as colab_secret\nfrom inventory_agent.persistence import agent_service_from_colab, verify_supabase_http"),
+    ):
+        section(title, "Import the shared application implementation.", imports, ("application",))
 
     section("Verify the hosted Supabase HTTP connection",
             "Run this read-only check first. It calls the actual hosted RPCs and displays only a small summary.", """
@@ -122,9 +119,10 @@ def build():
             "Reset clears this demo's prior orders and decisions and creates a new run UUID. "
             "Skip this cell when you want to continue an existing run. Copy the printed thread ID to reuse it after a restart.", """
     scenario = "disruption"  # @param ["disruption", "anomaly", "consolidation", "budget", "injection"]
+    supplier_message_seed = 0  # @param {type:"integer"}
     reset_demo_now = False  # @param {type:"boolean"}
     if reset_demo_now:
-        run_id = reset_notebook_scenario(checkpoint_connection, scenario)
+        run_id = reset_notebook_scenario(checkpoint_connection, scenario, supplier_message_seed)
         thread_id = new_thread_id(run_id)
         print(f"New {scenario} thread: {thread_id}")
     else:
@@ -212,12 +210,17 @@ def build():
     """)
 
     section("Advance the simulated clock",
-            "Run explicitly when you want future simulated dates to become current. This does not post receipts.", """
+            "Advance to an explicit date. Due orders arrive before sales, and the destination date's sales wait.", """
+    from datetime import date
     advance_now = False  # @param {type:"boolean"}
-    days = 3  # @param {type:"integer"}
+    destination = "2026-03-04"  # @param {type:"string"}
     if advance_now:
         current_run = service.list_inventory()["run_id"]
-        print(f"Simulated date: {advance_notebook_clock(checkpoint_connection, current_run, days)}")
+        print(f"Simulated date: {advance_clock_to(checkpoint_connection, current_run, date.fromisoformat(destination))}")
+        for sale in simulated_sales(checkpoint_connection, current_run):
+            if sale["sku"] == "PAPER":
+                print(sale)
+        print(service.get_supplier_messages())
     """)
 
     section("Receive orders that are due",
@@ -239,9 +242,61 @@ def build():
             "Close the notebook's live connections when finished. Checkpoints remain available to the same thread.", """
     close_now = False  # @param {type:"boolean"}
     if close_now:
+        if "inventory_ui" in globals():
+            inventory_ui.close()
         close_notebook_session(checkpoint_connection)
         service._client.postgrest.session.close()
         print("Connections closed.")
+    """)
+
+    section("Launch the Gradio interface",
+            "Launch the shared graph in a browser. Colab creates a temporary public link protected by "
+            "the separate INVENTORY_UI_PASSWORD secret. Close the interface when finished.", """
+    launch_gradio = False  # @param {type:"boolean"}
+    if launch_gradio:
+        from inventory_agent.ui import launch_ui
+        import sys
+        inventory_ui, _, _ = launch_ui(
+            graph, service, checkpoint_connection,
+            share="google.colab" in sys.modules, prevent_thread_lock=True,
+        )
+    """)
+
+    section("Inspect arrival-aware planning",
+            "Compare on-hand inventory with due dates and review any uncovered demand.", """
+    if "service" in globals():
+        active = service.list_inventory()
+        print(active["existing_orders"])
+        print(service.plan_orders())
+    """)
+
+    section("Evaluate a delay and authorized cancellation",
+            "For the combined demonstration, reset disruption with seed 45 in cell 11. Create and send "
+            "the West draft in cells 15–16, then advance to 2026-03-02 in cell 17. Review the paper sale "
+            "and West delay before entering the exact sent order ID below. See scenarios.md for the recorded run. "
+            "Run cell 19 to close connections after completing the demonstration.", """
+    authorized_order_id = ""  # @param {type:"string"}
+    evaluate_cancellation_now = False  # @param {type:"boolean"}
+    if evaluate_cancellation_now:
+        order_id = authorized_order_id.strip()
+        if not order_id:
+            raise ValueError("Enter the exact order ID you authorize for cancellation.")
+        _ = run_turn(
+            graph, service, thread_id,
+            f"Evaluate the West supplier delay and cancel order {order_id} only if the delay merits it. "
+            "Compare the reported lead time and stockout risk. Do not make a new purchase.",
+            cancel_order_id=order_id,
+        )
+        print(service.list_inventory())
+    """)
+
+    add("markdown", """
+    ## Validation
+
+    The generated notebook is checked for valid Jupyter structure, code syntax, cleared outputs,
+    synchronized dependencies, and isolated execution of the repository imports. The actual
+    PostgreSQL and browser test results are recorded in run_log.md. The combined scenario evidence
+    states which model and runtime were used and which live checks remain outstanding.
     """)
 
     notebook = nbformat.v4.new_notebook(

@@ -1,4 +1,5 @@
 """Live session-pooler validation, checkpoint verification and notebook operations."""
+from datetime import timedelta
 from importlib.metadata import version
 
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -6,7 +7,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-from .connection import PROJECT_REF, make_supabase_client
+from .connection import PROJECT_REF, make_supabase_client, secret
 from .agent import AgentInventoryService
 from .service import _uuid
 
@@ -44,7 +45,7 @@ def verify_supabase_http(service):
 
 
 def agent_service_from_colab():
-    return AgentInventoryService(make_supabase_client(colab_secret("SUPABASE_URL"), colab_secret("SUPABASE_KEY")))
+    return AgentInventoryService(make_supabase_client(secret("SUPABASE_URL"), secret("SUPABASE_KEY")))
 
 
 def _connect_checkpoints(dsn, *, sslmode=None):
@@ -117,23 +118,48 @@ def close_notebook_session(conn):
             conn.close()
 
 
-def reset_notebook_scenario(conn, scenario):
+def reset_notebook_scenario(conn, scenario, seed=0):
     if scenario not in SCENARIO_NAMES:
         raise ValueError("Select a known scenario.")
+    if type(seed) is not int or not -(2**31) <= seed < 2**31:
+        raise ValueError("Seed must be a signed 32-bit integer.")
     try:
-        return str(conn.execute("select inventory.reset_demo(%s::text) as run_id", (scenario,)).fetchone()["run_id"])
+        return str(conn.execute("select inventory.reset_demo_seeded(%s::text, %s::integer) as run_id",
+                                (scenario, seed)).fetchone()["run_id"])
     except psycopg.Error:
         raise RuntimeError("Reset did not return a result. Check the current run before retrying.") from None
 
 
 def advance_notebook_clock(conn, run_id, days):
-    if type(days) is not int or days < 1:
-        raise ValueError("Days must be a positive integer.")
+    if type(days) is not int or not 1 <= days <= 366:
+        raise ValueError("Days must be an integer from 1 to 366.")
     try:
-        return conn.execute("select inventory.advance_clock(%s::uuid, %s::integer) as day",
-                            (_uuid(run_id), days)).fetchone()["day"]
+        current = conn.execute(
+            "select simulated_date from inventory.demo_state where run_id = %s::uuid", (_uuid(run_id),)
+        ).fetchone()
     except psycopg.Error:
-        raise RuntimeError("Clock advancement did not return a result. Read the clock before retrying.") from None
+        raise RuntimeError("Could not read the current simulation date.") from None
+    if current is None:
+        raise ValueError("The simulation run changed.")
+    return advance_clock_to(conn, run_id, current["simulated_date"] + timedelta(days=days))
+
+
+def advance_clock_to(conn, run_id, destination):
+    try:
+        return conn.execute("select inventory.advance_clock_to(%s::uuid, %s::date) as day",
+                            (_uuid(run_id), destination)).fetchone()["day"]
+    except psycopg.Error:
+        raise RuntimeError("Advance failed or its result was lost. Check the clock before retrying.") from None
+
+
+def simulated_sales(conn, run_id):
+    try:
+        return conn.execute(
+            "select sku, sold_on, units, unmet_units from inventory.sales_history "
+            "where simulated_run_id = %s::uuid order by sold_on, sku", (_uuid(run_id),),
+        ).fetchall()
+    except psycopg.Error:
+        raise RuntimeError("Could not read the simulated sales ledger.") from None
 
 
 def notebook_receive_due(service, run_id):

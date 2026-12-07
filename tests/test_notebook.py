@@ -1,4 +1,4 @@
-"""Notebook synchronization and isolated inline application tests."""
+"""Notebook synchronization and isolated repository-backed application tests."""
 import json
 from pathlib import Path
 import shutil
@@ -19,7 +19,7 @@ def run_inline_notebook(*phases):
             result = subprocess.run(
                 [sys.executable, "-I", str(ROOT / "tests" / "inline_notebook_runner.py"),
                  str(local_notebook), phase],
-                cwd=temporary, capture_output=True, text=True, timeout=45, encoding="utf-8",
+                cwd=ROOT, capture_output=True, text=True, timeout=45, encoding="utf-8",
             )
             if result.returncode:
                 raise AssertionError(result.stdout + result.stderr)
