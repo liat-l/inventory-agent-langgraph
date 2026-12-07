@@ -1,8 +1,22 @@
 # Inventory agent with LangGraph
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/liat-l/inventory-agent-langgraph/blob/main/inventory_agent.ipynb)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/liat-l/inventory-agent-langgraph/blob/inventory-agent-extension/inventory_agent.ipynb)
 
 **Live Colab verification is outstanding.** This includes setup in the Colab runtime, hosted HTTP and SSL pooler access, live OpenAI runs for all five scenarios, and checkpoint reconnection. The recorded scenario results come from local runs with scripted model responses.
+
+## Gradio operator interface
+
+Install the dependencies with `python -m pip install -r requirements-dev.txt`. Set
+`SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_DB_URI`, `OPENAI_API_KEY` and `OPENAI_MODEL`
+in the process environment. Run `python -m inventory_agent.ui` from the checkout and open
+the loopback URL it prints. The browser retains the run-scoped thread ID and the app restores
+the history from PostgreSQL. Reset requires confirmation and starts a new run and conversation.
+Use the order-write checkbox only when intentionally authorizing simulated order changes.
+
+In Colab, the optional Gradio cell opens a temporary public URL. Access requires the
+`inventory-manager` username and a separate `INVENTORY_UI_PASSWORD` Colab secret of at least
+16 characters. Close the UI and database session when finished. The notebook imports the
+application from the extension branch.
 
 ## Stage 1 · Database and scenarios
 
@@ -106,7 +120,7 @@ draft. After the first commits, the second must fail its fresh budget check. The
 and committed total are asserted before the test restores the disruption fixture in the disposable
 database.
 
-## Stage 3 · Self-contained Colab notebook
+## Stage 3 · Repository-backed Colab notebook
 
 Open [inventory_agent.ipynb](inventory_agent.ipynb) in a Python 3.12 or 3.13 Colab runtime.
 The first section explains how to configure `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`,
@@ -133,17 +147,17 @@ python scripts/build_notebook.py --check
 python -m unittest discover -s tests -v
 ```
 
-The notebook test launches an isolated process that cannot import this project's modules. With
+The notebook test launches an isolated process and verifies imports resolve to this checkout. With
 an explicitly configured empty `TEST_DATABASE_URL`, the PostgreSQL suite starts two isolated Python
 processes in succession and verifies that the second restores and extends the first one's thread.
 Neither test calls a paid model endpoint.
 
 ## Stage 4 · Run and submit all five scenarios
 
-The final [notebook](inventory_agent.ipynb) includes every application definition, all five prompts
+The final [notebook](inventory_agent.ipynb) imports the shared application and includes all five prompts
 and acceptance checks, discussion questions, and the embedded [dependency lock](requirements-lock.txt)
 shared by Python 3.12 and 3.13.
-It needs no companion uploads or project-file downloads. The hosted application target is
+Colab fetches the extension branch automatically. No companion uploads are needed. The hosted application target is
 `inventory-agent` (`mbsqwyyhtteqnhbqozit`). Work in one notebook per project. A session-level
 database lock prevents two notebook sessions from running this workflow at the same time.
 

@@ -6,7 +6,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-from .connection import PROJECT_REF, make_supabase_client
+from .connection import PROJECT_REF, make_supabase_client, secret
 from .agent import AgentInventoryService
 from .service import _uuid
 
@@ -44,7 +44,7 @@ def verify_supabase_http(service):
 
 
 def agent_service_from_colab():
-    return AgentInventoryService(make_supabase_client(colab_secret("SUPABASE_URL"), colab_secret("SUPABASE_KEY")))
+    return AgentInventoryService(make_supabase_client(secret("SUPABASE_URL"), secret("SUPABASE_KEY")))
 
 
 def _connect_checkpoints(dsn, *, sslmode=None):

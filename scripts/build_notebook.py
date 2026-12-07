@@ -1,5 +1,4 @@
-"""Build the self-contained Colab notebook and validate every generated cell."""
-import ast
+"""Build the repository-backed Colab notebook and validate every generated cell."""
 import json
 from pathlib import Path
 import sys
@@ -9,30 +8,6 @@ import nbformat
 
 ROOT = Path(__file__).resolve().parents[1]
 DESTINATION = ROOT / "inventory_agent.ipynb"
-MODULES = (
-    ("Deterministic calculations", "planning"),
-    ("Supabase RPC service", "service"),
-    ("Project connection setup", "connection"),
-    ("Typed model-facing tools", "tools"),
-    ("Agent instructions and explicit LangGraph", "agent"),
-    ("Checkpoint session and notebook utilities", "persistence"),
-    ("Scenario prompts and acceptance checks", "scenarios"),
-)
-
-
-def inline_source(module):
-    path = ROOT / "inventory_agent" / f"{module}.py"
-    text = path.read_text(encoding="utf-8-sig")
-    relative_import_lines = {
-        number
-        for node in ast.parse(text).body
-        if isinstance(node, ast.ImportFrom) and node.level
-        for number in range(node.lineno, node.end_lineno + 1)
-    }
-    return "\n".join(line for number, line in enumerate(text.splitlines(), 1)
-                     if number not in relative_import_lines).rstrip()
-
-
 def build():
     cells = []
     step = 0
@@ -56,7 +31,7 @@ def build():
     are simulated. Run cells **01–09** first. Enable and run cell **10** to validate your live model and open the session.
     For each of the five scenarios, select it in **11**, enable and run reset, enable and run **12**, and record
     the evidence from **12–13** before starting the next scenario. Operate one notebook per project at a time.
-    All application code is included below. Only third-party Python packages are installed.
+    The notebook imports the same application modules as the Gradio interface.
 
     ## Configure Colab Secrets
 
@@ -90,8 +65,30 @@ def build():
         "subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', *packages], check=True)",
         ("setup",))
 
-    for title, module in MODULES:
-        section(title, "Run this application definition cell.", inline_source(module), ("application", module))
+    section("Load the extension branch", "Run from the repository folder locally. Colab fetches the extension branch.", """
+    from pathlib import Path
+    repository = Path.cwd()
+    if "google.colab" in sys.modules:
+        repository = Path("/content/inventory-agent-extension")
+        branch = "inventory-agent-extension"
+        if not repository.exists():
+            subprocess.run(["git", "clone", "--quiet", "--single-branch", "--branch", branch,
+                            "https://github.com/liat-l/inventory-agent-langgraph.git", str(repository)], check=True)
+        else:
+            subprocess.run(["git", "-C", str(repository), "pull", "--ff-only", "origin", branch], check=True)
+    if not (repository / "inventory_agent" / "ui.py").is_file():
+        raise RuntimeError("Start the local notebook in the extension checkout.")
+    sys.path.insert(0, str(repository))
+    """, ("application", "checkout"))
+    for title, imports in (
+        ("Load service", "from inventory_agent.agent import AgentInventoryService"),
+        ("Load graph", "from inventory_agent.agent import build_inventory_graph, validate_openai_model"),
+        ("Load conversation operations", "from inventory_agent.agent import new_thread_id, run_turn, restore_conversation"),
+        ("Load database operations", "from inventory_agent.persistence import (_connect_checkpoints, open_supabase_checkpoints, close_notebook_session, reset_notebook_scenario, advance_notebook_clock, notebook_receive_due)"),
+        ("Load scenario checks", "from inventory_agent.scenarios import SCENARIO_PROMPTS, scenario_acceptance"),
+        ("Load connection setup", "from inventory_agent.connection import secret as colab_secret\nfrom inventory_agent.persistence import agent_service_from_colab, verify_supabase_http"),
+    ):
+        section(title, "Import the shared application implementation.", imports, ("application",))
 
     section("Verify the hosted Supabase HTTP connection",
             "Run this read-only check first. It calls the actual hosted RPCs and displays only a small summary.", """
@@ -239,9 +236,24 @@ def build():
             "Close the notebook's live connections when finished. Checkpoints remain available to the same thread.", """
     close_now = False  # @param {type:"boolean"}
     if close_now:
+        if "inventory_ui" in globals():
+            inventory_ui.close()
         close_notebook_session(checkpoint_connection)
         service._client.postgrest.session.close()
         print("Connections closed.")
+    """)
+
+    section("Launch the Gradio interface",
+            "Launch the shared graph in a browser. Colab creates a temporary public link protected by "
+            "the separate INVENTORY_UI_PASSWORD secret. Close the interface when finished.", """
+    launch_gradio = False  # @param {type:"boolean"}
+    if launch_gradio:
+        from inventory_agent.ui import launch_ui
+        import sys
+        inventory_ui, _, _ = launch_ui(
+            graph, service, checkpoint_connection,
+            share="google.colab" in sys.modules, prevent_thread_lock=True,
+        )
     """)
 
     notebook = nbformat.v4.new_notebook(
