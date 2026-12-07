@@ -15,3 +15,11 @@
 - Updated `supabase/checks/orders.sql` and the disruption portion of `tests/scenario_walkthrough.py` for automatic receipts on arrival and 62 units sold before March 4. Exact due-date and duplicate-receipt assertions remain. Added rolling sales, shortage, after-deadline, same-day arrival, retry and forced rollback assertions.
 - The first Task 2 run had two test-harness failures due to an assertion placed in the wrong method and an unreset test role. Both were corrected before repeating the suite.
 - The final Task 2 repeat on local PostgreSQL reported 24 passed and 21 subtests passed. The regenerated notebook validated successfully. Supabase accepted the resume request for the same project and reported `COMING_UP`.
+
+## Task 3 · Supplier messages
+
+- Migration 09 adds seeded replay, message provenance and operator-only seeded reset. Typed supplier options accept only a matching recorded delay as a request-local analysis override.
+- Added SQL tests for repeated and split advances, different seeds, date bounds, supplier integrity and unchanged master lead times. Added a tool test rejecting an override sourced from a suspicious message.
+- The initial run found a missing test import. After adding it, pytest reported 26 passed and 21 subtests passed on disposable PostgreSQL. Notebook regeneration and validation passed.
+- The resumed Supabase project returned the seven baseline migrations, zero orders and unchanged historical row counts. Migration 08 was applied and its history entry `20261207195832` was verified.
+- The available OpenAI credential was checked for the live combined run. Model discovery returned HTTP 401. No live model response was observed.

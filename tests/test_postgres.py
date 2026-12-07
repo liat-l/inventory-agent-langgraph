@@ -164,6 +164,31 @@ class PostgresTests(unittest.TestCase):
             ).fetchone(), (20, 0))
             self.assertEqual(conn.execute("select on_hand from inventory.stock where sku='PAPER'").fetchone()[0], 80)
 
+    def test_supplier_message_replay_and_valid_references(self):
+        with self.transaction() as conn:
+            def messages(seed, destinations):
+                run = conn.execute("select inventory.reset_demo_seeded('disruption', %s)", (seed,)).fetchone()[0]
+                for destination in destinations:
+                    conn.execute("select inventory.advance_clock_to(%s, %s::date)", (run, destination))
+                rows = conn.execute(
+                    "select m.received_on::text, m.supplier_id, m.kind, m.reported_sku, m.reported_lead_days, m.body "
+                    "from inventory.supplier_messages m join inventory.suppliers s using (supplier_id) "
+                    "where simulated_run_id = %s order by received_on", (run,),
+                ).fetchall()
+                self.assertEqual(len(rows), conn.execute(
+                    "select count(*) from inventory.supplier_messages where simulated_run_id = %s", (run,),
+                ).fetchone()[0])
+                self.assertTrue(all("2026-03-01" <= row[0] < "2026-03-21" for row in rows))
+                return rows
+
+            full = messages(45, ["2026-03-21"])
+            self.assertEqual(full[0][:5], ("2026-03-01", "west", "delay", "PAPER", 10))
+            self.assertEqual(full, messages(45, ["2026-03-02", "2026-03-06", "2026-03-21", "2026-03-21"]))
+            self.assertNotEqual(full, messages(46, ["2026-03-21"]))
+            self.assertEqual(conn.execute(
+                "select lead_days from inventory.supplier_products where supplier_id='west' and sku='PAPER'",
+            ).fetchone()[0], 3)
+
     def test_idempotency_and_rollback(self):
         with self.connect() as before:
             baseline = before.execute("select run_id from inventory.demo_state").fetchone()[0]

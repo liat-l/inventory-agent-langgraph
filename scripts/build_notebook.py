@@ -119,9 +119,10 @@ def build():
             "Reset clears this demo's prior orders and decisions and creates a new run UUID. "
             "Skip this cell when you want to continue an existing run. Copy the printed thread ID to reuse it after a restart.", """
     scenario = "disruption"  # @param ["disruption", "anomaly", "consolidation", "budget", "injection"]
+    supplier_message_seed = 0  # @param {type:"integer"}
     reset_demo_now = False  # @param {type:"boolean"}
     if reset_demo_now:
-        run_id = reset_notebook_scenario(checkpoint_connection, scenario)
+        run_id = reset_notebook_scenario(checkpoint_connection, scenario, supplier_message_seed)
         thread_id = new_thread_id(run_id)
         print(f"New {scenario} thread: {thread_id}")
     else:
@@ -219,6 +220,7 @@ def build():
         for sale in simulated_sales(checkpoint_connection, current_run):
             if sale["sku"] == "PAPER":
                 print(sale)
+        print(service.get_supplier_messages())
     """)
 
     section("Receive orders that are due",

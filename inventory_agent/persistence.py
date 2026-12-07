@@ -118,11 +118,14 @@ def close_notebook_session(conn):
             conn.close()
 
 
-def reset_notebook_scenario(conn, scenario):
+def reset_notebook_scenario(conn, scenario, seed=0):
     if scenario not in SCENARIO_NAMES:
         raise ValueError("Select a known scenario.")
+    if type(seed) is not int or not -(2**31) <= seed < 2**31:
+        raise ValueError("Seed must be a signed 32-bit integer.")
     try:
-        return str(conn.execute("select inventory.reset_demo(%s::text) as run_id", (scenario,)).fetchone()["run_id"])
+        return str(conn.execute("select inventory.reset_demo_seeded(%s::text, %s::integer) as run_id",
+                                (scenario, seed)).fetchone()["run_id"])
     except psycopg.Error:
         raise RuntimeError("Reset did not return a result. Check the current run before retrying.") from None
 

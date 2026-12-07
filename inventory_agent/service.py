@@ -60,14 +60,28 @@ class InventoryService:
     def get_sales_history(self, sku):
         return self._sales(self._snapshot(), sku)
 
-    def get_supplier_options(self, sku):
+    def get_supplier_options(self, sku, lead_time_overrides=None):
         snapshot = self._snapshot()
-        offers = self._product(snapshot, sku)["offers"]
+        offers = self._offers(self._product(snapshot, sku))
+        overrides = lead_time_overrides or {}
+        for supplier, days in overrides.items():
+            matching = [
+                message for message in snapshot["supplier_messages"]
+                if message.get("kind") == "delay" and message.get("reported_sku") == sku
+                and message["supplier_id"] == supplier
+            ]
+            latest = max(matching, key=lambda message: message["received_on"], default=None)
+            if supplier not in offers or type(days) is not int or latest is None or latest["reported_lead_days"] != days:
+                raise ValueError("The override must match the most recent recorded delay for this supplier and SKU")
+            offer = offers[supplier]
+            offers[supplier] = {**offer, "reported_lead_days": days,
+                                "reported_message_id": latest["message_id"],
+                                "effective_lead_days": max(offer["effective_lead_days"], days)}
         cost_fields = ("unit_price", "ordering_fee", "shipping_fee", "free_shipping_at", "minimum_merchandise")
         return [
             {**offer, **{field: money(offer[field]) for field in cost_fields},
              "price_breaks": [{**tier, "unit_price": money(tier["unit_price"])} for tier in offer["price_breaks"]]}
-            for offer in offers
+            for offer in offers.values()
         ]
 
     def get_supplier_messages(self):

@@ -26,6 +26,12 @@ Each generated row records fulfilled sales and unmet units separately. The forec
 
 The notebook takes an absolute destination and can safely repeat that destination. The operator-only relative SQL function is retained for callers deliberately requesting additional days.
 
+Supplier messages have an approximately 32% chance per processed day. Reset with the notebook or
+Gradio seed input, or with `inventory.reset_demo_seeded(scenario, seed)`. The default seed is 0.
+The generator hashes the seed and ISO date and picks from the run's active supplier offerings.
+Splitting an interval leaves the message sequence reproducible. A delay claim can be evaluated as an
+explicit supplier-options override. It never edits master terms, actual due dates or prices.
+
 | Scenario | Active products | Exercise |
 | --- | --- | --- |
 | Disruption | Paper | North's effective lead time is 21 days. West takes three days. |

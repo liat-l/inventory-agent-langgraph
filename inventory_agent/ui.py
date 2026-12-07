@@ -67,11 +67,11 @@ class InventoryUI:
                      emit=lambda _: None)
             return self.view(thread)
 
-    def reset(self, thread, scenario, confirmed):
+    def reset(self, thread, scenario, confirmed, seed=0):
         if confirmed is not True or scenario not in SCENARIO_NAMES:
             raise ValueError("Select a scenario and confirm the reset.")
         with self.lock:
-            reset_notebook_scenario(self.connection, scenario)
+            reset_notebook_scenario(self.connection, scenario, seed)
             return self.view(thread)
 
     def advance(self, thread, days):
@@ -99,10 +99,12 @@ def build_ui(graph, service, connection):
             raise gr.Error("Enter a message of 1–8000 characters.")
         return (*invoke(operator.send, thread, prompt, allow_orders), "", False)
 
-    def reset(thread, scenario, confirmed):
+    def reset(thread, scenario, confirmed, seed):
         if not confirmed:
             raise gr.Error("Confirm that the current simulation will be cleared.")
-        return (*invoke(operator.reset, thread, scenario, confirmed), False)
+        if type(seed) not in (int, float) or not -(2**31) <= seed < 2**31 or int(seed) != seed:
+            raise gr.Error("Enter a signed 32-bit whole number as the seed.")
+        return (*invoke(operator.reset, thread, scenario, confirmed, int(seed)), False)
 
     def advance(thread, days):
         if type(days) not in (int, float) or not 1 <= days <= 366 or int(days) != days:
@@ -125,6 +127,7 @@ def build_ui(graph, service, connection):
                     datatype=["str"] * 6, interactive=False, label="Current orders",
                 )
                 scenario = gr.Dropdown(SCENARIO_NAMES, value=SCENARIO_NAMES[0], label="Scenario")
+                seed = gr.Number(value=0, label="Supplier message seed")
                 confirm = gr.Checkbox(label="Confirm clearing the current simulation")
                 reset_button = gr.Button("Reset scenario")
                 days = gr.Number(value=1, label="Days to advance")
@@ -135,7 +138,7 @@ def build_ui(graph, service, connection):
         refresh_button.click(lambda thread: invoke(operator.view, thread), thread, view)
         send_button.click(send, [thread, message, allow], [*view, message, allow])
         message.submit(send, [thread, message, allow], [*view, message, allow])
-        reset_button.click(reset, [thread, scenario, confirm], [*view, confirm])
+        reset_button.click(reset, [thread, scenario, confirm, seed], [*view, confirm])
         advance_button.click(advance, [thread, days], view)
     return app
 
