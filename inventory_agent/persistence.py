@@ -1,4 +1,5 @@
 """Live session-pooler validation, checkpoint verification and notebook operations."""
+from datetime import timedelta
 from importlib.metadata import version
 
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -127,13 +128,35 @@ def reset_notebook_scenario(conn, scenario):
 
 
 def advance_notebook_clock(conn, run_id, days):
-    if type(days) is not int or days < 1:
-        raise ValueError("Days must be a positive integer.")
+    if type(days) is not int or not 1 <= days <= 366:
+        raise ValueError("Days must be an integer from 1 to 366.")
     try:
-        return conn.execute("select inventory.advance_clock(%s::uuid, %s::integer) as day",
-                            (_uuid(run_id), days)).fetchone()["day"]
+        current = conn.execute(
+            "select simulated_date from inventory.demo_state where run_id = %s::uuid", (_uuid(run_id),)
+        ).fetchone()
     except psycopg.Error:
-        raise RuntimeError("Clock advancement did not return a result. Read the clock before retrying.") from None
+        raise RuntimeError("Could not read the current simulation date.") from None
+    if current is None:
+        raise ValueError("The simulation run changed.")
+    return advance_clock_to(conn, run_id, current["simulated_date"] + timedelta(days=days))
+
+
+def advance_clock_to(conn, run_id, destination):
+    try:
+        return conn.execute("select inventory.advance_clock_to(%s::uuid, %s::date) as day",
+                            (_uuid(run_id), destination)).fetchone()["day"]
+    except psycopg.Error:
+        raise RuntimeError("Advance failed or its result was lost. Check the clock before retrying.") from None
+
+
+def simulated_sales(conn, run_id):
+    try:
+        return conn.execute(
+            "select sku, sold_on, units, unmet_units from inventory.sales_history "
+            "where simulated_run_id = %s::uuid order by sold_on, sku", (_uuid(run_id),),
+        ).fetchall()
+    except psycopg.Error:
+        raise RuntimeError("Could not read the simulated sales ledger.") from None
 
 
 def notebook_receive_due(service, run_id):

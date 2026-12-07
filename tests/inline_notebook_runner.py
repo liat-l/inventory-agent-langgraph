@@ -21,6 +21,7 @@ for cell in notebook["cells"]:
         if "application" in cell["metadata"].get("tags", ()):
             exec(src, scope, scope)
 assert Path(sys.modules["inventory_agent"].__file__).resolve().parent == Path.cwd() / "inventory_agent"
+os.chdir(Path(sys.argv[1]).parent)
 
 
 class Script:

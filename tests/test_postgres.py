@@ -97,6 +97,73 @@ class PostgresTests(unittest.TestCase):
             self.assertIn("passed", result.fetchone()[0])
             self.assertEqual(conn.execute("select count(*) from inventory.purchase_orders").fetchone()[0], 0)
 
+    def test_daily_sales_and_rolling_forecast(self):
+        from psycopg.rows import dict_row
+        from scenario_walkthrough import PostgreSQLRpc
+        from inventory_agent.service import InventoryService
+
+        with self.transaction() as conn:
+            run = self.reset(conn, "disruption")
+            advance = "select inventory.advance_clock_to(%s, %s::date)"
+            conn.execute(advance, (run, "2026-03-08"))
+            paper = conn.execute(
+                "select units, unmet_units from inventory.sales_history "
+                "where simulated_run_id = %s and sku = 'PAPER' order by sold_on", (run,),
+            ).fetchall()
+            self.assertEqual(paper, [(20, 0), (22, 0), (20, 0), (20, 0), (22, 0), (24, 0), (12, 0)])
+            stock = "select on_hand from inventory.stock where sku = 'PAPER'"
+            self.assertEqual(conn.execute(stock).fetchone()[0], 20)
+            conn.execute(advance, (run, "2026-03-08"))
+            self.assertEqual(conn.execute(
+                "select count(*) from inventory.sales_history where simulated_run_id = %s", (run,),
+            ).fetchone()[0], 7 * 12)
+            conn.execute(advance, (run, "2026-03-10"))
+            self.assertEqual(conn.execute(stock).fetchone()[0], 0)
+            self.assertEqual(conn.execute(
+                "select units, unmet_units from inventory.sales_history "
+                "where sku = 'PAPER' and sold_on = date '2026-03-09'",
+            ).fetchone(), (0, 22))
+            total = conn.execute(
+                "select sum(units) from inventory.sales_history "
+                "where sku = 'PAPER' and sold_on >= date '2026-03-10' - 90 and sold_on < date '2026-03-10'",
+            ).fetchone()[0]
+            previous_factory = conn.row_factory
+            conn.row_factory = dict_row
+            try:
+                self.assertEqual(InventoryService(PostgreSQLRpc(conn)).estimate_demand("PAPER")["units_counted"], total)
+            finally:
+                conn.row_factory = previous_factory
+                conn.execute("reset role")
+            conn.execute(advance, (run, "2026-03-17"))
+            self.assertEqual(conn.execute(
+                "select unmet_units from inventory.sales_history where sku = 'PAPER' and sold_on = date '2026-03-16'",
+            ).fetchone()[0], 22)
+            self.assertEqual(conn.execute("select min(on_hand) from inventory.stock").fetchone()[0], 0)
+
+    def test_clock_receives_before_sales_and_rolls_back_atomically(self):
+        from psycopg.errors import UniqueViolation
+
+        with self.transaction() as conn:
+            run = self.reset(conn, "disruption")
+            order = self.draft(conn, run, "west", uuid4(), ("PAPER", 100))
+            conn.execute("select public.inventory_send_order(%s,%s::uuid)", (run, order["order_id"]))
+            conn.execute("update inventory.stock set on_hand = 0 where sku = 'PAPER'")
+            conn.execute("insert into inventory.sales_history values ('PAPER', date '2026-03-04', 0, null)")
+            with self.assertRaises(UniqueViolation), conn.transaction():
+                conn.execute("select inventory.advance_clock_to(%s, date '2026-03-05')", (run,))
+            self.assertEqual(conn.execute("select simulated_date::text from inventory.demo_state").fetchone()[0],
+                             "2026-03-01")
+            self.assertEqual(conn.execute("select count(*) from inventory.sales_history where simulated_run_id = %s",
+                                          (run,)).fetchone()[0], 0)
+            self.assertIsNone(conn.execute("select received_on from inventory.purchase_orders").fetchone()[0])
+            conn.execute("delete from inventory.sales_history where sold_on = date '2026-03-04'")
+            conn.execute("select inventory.advance_clock_to(%s, date '2026-03-05')", (run,))
+            self.assertEqual(conn.execute(
+                "select units, unmet_units from inventory.sales_history "
+                "where sku = 'PAPER' and sold_on = date '2026-03-04'",
+            ).fetchone(), (20, 0))
+            self.assertEqual(conn.execute("select on_hand from inventory.stock where sku='PAPER'").fetchone()[0], 80)
+
     def test_idempotency_and_rollback(self):
         with self.connect() as before:
             baseline = before.execute("select run_id from inventory.demo_state").fetchone()[0]

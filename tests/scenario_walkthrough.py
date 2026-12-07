@@ -181,13 +181,14 @@ def run_all_scenarios(dsn):
                 assert notebook_receive_due(service, run) == []
                 order_id = checks["orders"][0]["order_id"]
                 advance_notebook_clock(conn, run, 3)
-                assert notebook_receive_due(service, run) == [order_id]
+                assert next(o for o in service.list_inventory()["existing_orders"]
+                            if o["order_id"] == order_id)["status"] == "received"
                 assert notebook_receive_due(service, run) == []
                 evidence["received"] = service.list_inventory()
                 states = [[snapshot["products"][0][key] for key in ("on_hand", "on_order")]
                           for snapshot in (evidence["draft"], evidence["sent"], evidence["received"])]
                 quantity = checks["orders"][0]["lines"][0]["units"]
-                assert states == [[160, 0], [160, quantity], [160 + quantity, 0]], states
+                assert states == [[160, 0], [160, quantity], [98 + quantity, 0]], states
         run = service.list_inventory()["run_id"]
         from psycopg.errors import InvalidParameterValue
 

@@ -84,7 +84,7 @@ def build():
         ("Load service", "from inventory_agent.agent import AgentInventoryService"),
         ("Load graph", "from inventory_agent.agent import build_inventory_graph, validate_openai_model"),
         ("Load conversation operations", "from inventory_agent.agent import new_thread_id, run_turn, restore_conversation"),
-        ("Load database operations", "from inventory_agent.persistence import (_connect_checkpoints, open_supabase_checkpoints, close_notebook_session, reset_notebook_scenario, advance_notebook_clock, notebook_receive_due)"),
+        ("Load database operations", "from inventory_agent.persistence import (_connect_checkpoints, open_supabase_checkpoints, close_notebook_session, reset_notebook_scenario, advance_clock_to, notebook_receive_due, simulated_sales)"),
         ("Load scenario checks", "from inventory_agent.scenarios import SCENARIO_PROMPTS, scenario_acceptance"),
         ("Load connection setup", "from inventory_agent.connection import secret as colab_secret\nfrom inventory_agent.persistence import agent_service_from_colab, verify_supabase_http"),
     ):
@@ -209,12 +209,16 @@ def build():
     """)
 
     section("Advance the simulated clock",
-            "Run explicitly when you want future simulated dates to become current. This does not post receipts.", """
+            "Advance to an explicit date. Due orders arrive before sales, and the destination date's sales wait.", """
+    from datetime import date
     advance_now = False  # @param {type:"boolean"}
-    days = 3  # @param {type:"integer"}
+    destination = "2026-03-04"  # @param {type:"string"}
     if advance_now:
         current_run = service.list_inventory()["run_id"]
-        print(f"Simulated date: {advance_notebook_clock(checkpoint_connection, current_run, days)}")
+        print(f"Simulated date: {advance_clock_to(checkpoint_connection, current_run, date.fromisoformat(destination))}")
+        for sale in simulated_sales(checkpoint_connection, current_run):
+            if sale["sku"] == "PAPER":
+                print(sale)
     """)
 
     section("Receive orders that are due",

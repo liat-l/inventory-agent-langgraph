@@ -20,7 +20,11 @@ application from the extension branch.
 
 ## Stage 1 · Database and scenarios
 
-This English-language exercise simulates purchasing office supplies against a shared USD 20,000 budget. The simulated clock starts March 1, 2026. Orders can arrive before or after the March 15 planning deadline. Stock tracks receipts and the historical sales fixtures inform forecasts. Advancing the clock does not simulate new sales.
+This exercise simulates purchasing office supplies against a shared USD 20,000 budget. The simulated clock starts March 1, 2026, before that day's sales. Advancing to a date processes sales through the previous day and posts receipts through the destination date. Sales continue after the March 15 planning deadline.
+
+Each generated row records fulfilled sales and unmet units separately. The forecast still averages fulfilled units over the 90 days preceding the current date. Other SKUs reuse the historical seed's weekday offsets. Paper uses the instructor's explicit Sunday–Saturday schedule of 20, 22, 20, 20, 22, 24 and 12. The existing historical paper seed uses 16, 24, 22, 20, 20, 26 and 12, so the historical rows retain their original quantities.
+
+The notebook takes an absolute destination and can safely repeat that destination. The operator-only relative SQL function is retained for callers deliberately requesting additional days.
 
 | Scenario | Active products | Exercise |
 | --- | --- | --- |
@@ -45,7 +49,7 @@ The six public RPCs run with caller privileges and grant execution to the server
 
 The PostgREST argument names use the `p_` prefix. Order totals use the highest qualifying all-unit tier per line and include the supplier's ordering and shipping fees. Drafts, sent orders and received orders continue to count toward the run's cumulative caps and budget. Only sent, unreceived lines contribute to on-order stock.
 
-Database operators can call `inventory.reset_demo('disruption')` to restore the fixture data and receive a fresh run UUID. Reset clears prior demo orders and decisions. Use `inventory.advance_clock(run_id, days)` to advance time explicitly, then call the receipt RPC. These two admin functions are outside the public API and unavailable to the service role.
+Database operators can call `inventory.reset_demo('disruption')` to restore the fixture data and receive a fresh run UUID. Reset clears prior demo orders and decisions. Use `inventory.advance_clock_to(run_id, date)` to advance time explicitly. These admin functions are outside the public API and unavailable to the service role.
 
 ## Checkpoint storage
 
